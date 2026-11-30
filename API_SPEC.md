@@ -2,7 +2,9 @@
 
 Maintained by Group 1 (Shared API specification and integration standards).
 
-**Version:** 1.0 (19 November 2026)
+**Version:** 1.1 (30 November 2026)
+
+**Changes in v1.1:** added Section 6 (language list endpoint), Section 7 (module contract) and partner groups for pull request approval (Section 5.4). Sections 1 to 4 are unchanged and frozen.
 
 All groups must follow this specification. To suggest a change, open an issue or contact the Group 1 leader.
 
@@ -142,7 +144,7 @@ Each group only edits its own folders unless agreed with the owning group.
 3. The language module compiles or interprets and runs the code inside the sandbox, using the limits in Section 4.
 4. The module returns a response in the Section 2 format, using a status from Section 3.
 
-Every language module must accept the same request and return the same response format.
+Every language module must accept the same request and return the same response format. The exact rules for connecting a module are in Section 7.
 
 ### 5.3 Branches
 
@@ -154,5 +156,69 @@ Every language module must accept the same request and return the same response 
 
 - All changes reach `main` through a pull request (PR).
 - A PR that only changes files inside your own `languages/<your-language>/` folder can be approved by a member of your own group.
-- Any PR that changes shared files (`controller/`, `frontend/`, `services/`, `tests/`, `docs/`, or this specification) needs approval from at least one member of another group.
-- Start PR titles with your group number, for example `G1: Add GCC compile step`.
+- A PR that changes a shared folder or file needs approval from a member of the owning group's **partner group** (table below).
+- Start PR titles with your group number and a colon, for example `G1: Add GCC compile step`.
+
+Cross-group review is required by Section 7 of the project brief. Each group has a fixed partner group, chosen because their work depends on each other, so nobody has to look for a reviewer.
+
+| Group | Owns | Partner group (reviews its shared PRs) |
+|---|---|---|
+| G1 | `API_SPEC.md`, `README.md` | G2 |
+| G2 | `controller/` | G1 |
+| G3 | `frontend/` | G6 |
+| G6 | `services/submissions/` | G3 |
+| G4 | `services/lecturer/` | G5 |
+| G5 | `services/assessment/` | G4 |
+| G7 | `tests/` | G10 |
+| G10 | `docs/` | G7 |
+| G8 | `services/diagnostics/` | G9 |
+| G9 | `services/comparison/` | G8 |
+
+## 6. Language List
+
+**Endpoint:** `GET /api/languages`
+
+Returns the ten languages from Section 4, in the same order, and whether each module is connected.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `value` | text | The `language` value from Section 4 |
+| `name` | text | The display name, for example `C++` |
+| `available` | true / false | `true` when `languages/<value>/execute` exists and is executable |
+
+**Example response:**
+
+```json
+[
+  {"value": "c", "name": "C", "available": true},
+  {"value": "cpp", "name": "C++", "available": true},
+  {"value": "java", "name": "Java", "available": false}
+]
+```
+
+(The real response always lists all ten languages.) The frontend language picker and the lecturer's required-language field are built from this list. A language with `available: false` can be shown greyed out until its module is merged.
+
+## 7. Module Contract
+
+This section is the official version of the module contract. The controller README (Group 2) links here instead of keeping its own copy.
+
+1. **Entry point:** every module has an executable file at `languages/<language>/execute`, committed with the execute bit set (`git add --chmod=+x languages/<language>/execute`, which works from any OS). It is usually a two-line launcher, for example:
+   ```sh
+   #!/bin/sh
+   exec python3 "$(dirname "$0")/executor.py"
+   ```
+2. **Input:** the controller sends one JSON object on standard input, then closes it: `{"language", "source_code", "stdin"}`. All three fields are always present and are strings. The working directory is the repository root.
+3. **Output:** the module prints one JSON object on standard output in the Section 2 format, using a status from Section 3, then exits with code 0. Nothing else goes on standard output. The controller returns this object to the caller unchanged.
+4. **The module's own error output** is for debugging. The controller logs it and never shows it to users. Error output from the submitted program belongs in the response's `stderr` field.
+5. **Limits:** the module enforces every Section 4 limit inside its sandbox and answers within **30 seconds in total**. After 30 seconds the controller stops the module and returns `internal_error`.
+6. **Running in parallel and cleaning up:** many copies of a module can run at once, so use unique temporary files. Docker container names start with `mplab-`. Leave no files, containers or other state behind, and write nothing into the repository.
+7. **Host requirements:** the module README lists what the server needs to run it, such as the compiler or interpreter, plus any Docker image and its build command.
+
+**If a module breaks the contract,** the controller returns `internal_error` with the reason in `stderr`, for example a missing or non-executable `execute` file, a non-zero exit code, invalid JSON, an unknown status or a missing field.
+
+**Check your module before opening a PR:**
+
+```bash
+printf '%s' '{"language":"c","source_code":"int main(){return 0;}","stdin":""}' | languages/c/execute
+curl -s localhost:8000/api/languages   # your language should show "available": true
+```
