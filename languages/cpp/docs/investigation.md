@@ -413,24 +413,28 @@ The built module (`languages/cpp/`) follows directly from the sections above:
    program ever ran) vs `runtime_error` (the binary started, then exited
    nonzero or was killed) meaningful statuses rather than guesses.
 
-2. **The sandbox is kernel rlimits plus process groups, not Docker** (§5.3):
-   the compile child runs under `RLIMIT_AS` 2 GB / `RLIMIT_CPU` 11 s /
-   `RLIMIT_CORE` 0, the run child under `RLIMIT_AS` 256 MB / `RLIMIT_CPU` 6 s
-   / `RLIMIT_CORE` 0; every process starts in its own session so a timeout
-   can SIGKILL the whole process group; network is blocked best-effort with
-   `unshare --net` when it works on the host. This was chosen because it
-   needs nothing beyond the toolchain itself and keeps every enforcement
-   step explainable (Group 7 instead uses Docker per-run containers).
+2. **The sandbox is a throwaway `gcc:13` Docker container per step** (§5.3):
+   both compile (`g++ main.cpp -o prog`, `/code` read-write, 10 s limit) and
+   run (`./prog`, `/code` read-only, 5 s limit) execute inside containers named
+   `mplab-cpp-compile-<hex>` and `mplab-cpp-run-<hex>` with `--network none`,
+   `--memory=256m --memory-swap=256m`, `--cpus=1`, `--pids-limit=64`,
+   `--read-only`, `--tmpfs /tmp:rw,noexec,nosuid,size=64m`, `--ulimit core=0`,
+   `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--user uid:gid`, and
+   `timeout --kill-after=1`. This matches Group 7's container model and
+   prevents host file leaks (`#include "/etc/passwd"`), host filesystem writes,
+   and `RLIMIT_AS` quirks while reporting standard `128 + signal` exit codes
+   (including `137` on OOM).
 
 3. **The executor glue is Python** because the executor never interprets
-   C++ — it only orchestrates processes: writing the source file, spawning
-   `g++` and the binary, piping stdin/stdout, clipping output to 64 KB, and
-   mapping exit codes (including 128 + signal) onto the API_SPEC statuses.
+   C++ — it only orchestrates containers: writing the source file, spawning
+   `docker run` for `g++` and the binary, piping stdin/stdout, clipping output
+   to 64 KB, calling `docker kill` on host-side timeouts, and mapping exit
+   codes (including `128 + signal` and `124`) onto the API_SPEC statuses.
    See the README section "Why the executor is written in Python".
 
-4. **Residual limits of this sandbox** (same-uid isolation only, no
-   setuid/chroot; a grandchild that calls `setsid()` escapes the
-   process-group kill) are documented in the README's sandbox notes.
+4. **Host overhead and image pinning:** `execution_time_ms` includes
+   container start-up (about 0.3–1 s), and the host must pull the pinned
+   `gcc:13` image (`docker pull gcc:13`).
 
 ---
 

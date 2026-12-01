@@ -79,33 +79,36 @@ Expected module mapping: `status = runtime_error`, non-zero `exit_code` (e.g.
 ## Why the executor is written in Python
 
 The executor is glue, not language work: it parses one JSON request, spawns
-`g++`, sets resource limits, reads two pipes, and maps exit codes to statuses.
-The C++ side of the job — compiling and executing student code — is done by
-G++ and the Linux kernel, so the plumbing language is irrelevant to what the
+throwaway `gcc:13` Docker containers for `g++` and the compiled binary, reads
+two pipes, and maps exit codes to statuses. The C++ side of the job —
+compiling and executing student code — is done by G++ and the Linux kernel
+inside the container, so the plumbing language is irrelevant to what the
 module runs. Python 3 is already guaranteed on the VM (Group 4's CPython is a
 platform toolchain), and the standard library covers everything the executor
-needs (`json`, `subprocess`, `resource`) with zero dependencies. A C++
+needs (`json`, `subprocess`, `tempfile`, `uuid`) with zero dependencies. A C++
 executor would need a third-party JSON library and a build step to do the
 same plumbing. The controller (DESIGN.md §5.4) accepts the module as any
 executable with a shebang — it just runs `languages/cpp/execute` — so nothing
 downstream cares either. The C++ that matters for the course is the compiled
 student code, the G++ pipeline, and the example programs, not the glue.
 
-## Who needs to install G++
+## Host requirements and Docker image
 
-Only the machine that runs this module — the faculty VM — needs G++, and it
-is installed once with the command in "Toolchain installation" above. Group
-2's README documents this per the module contract (DESIGN.md §5.4 point 8:
-each module lists its own host requirements). No other group needs G++ for
-their own modules — each module lists its own toolchain (Ruby for Group 7,
-CPython for Group 4, GHC for Group 9), and Group 10's deployment
-coordination gathers these — though any group may install G++ if they want
-to run this module's tests locally for integration testing. The installed
-version matters beyond "present": student binaries link against the
-`libstdc++` shipped with that G++, which is why the verified version string
-is pinned above. For contrast: Group 7's Docker approach bundles Ruby
-inside their image but requires Docker instead — every module needs exactly
-one thing installed on the VM.
+The machine that runs this module — the faculty VM — only needs **Python 3**
+and **Docker** with the pinned `gcc:13` image pulled in advance:
+
+```bash
+docker pull gcc:13
+```
+
+No host `g++` installation is required for the executor: both compilation and
+execution happen inside `gcc:13` containers, so compile-time and runtime
+`libstdc++` versions always match. Group 2's README documents this per the
+module contract (DESIGN.md §5.4 point 8: each module lists its own host
+requirements). For Group 10 deployment: standard Docker works directly with
+`--user "$(id -u):$(id -g)"` so container-created artifacts stay owned by the
+service user; if Faculty IT uses rootless Docker, note that container UID 0 maps
+to the host service user while non-zero UIDs map into subordinate UIDs.
 
 ## Execution limits
 
@@ -146,21 +149,18 @@ request envelope (bad JSON, wrong types, missing `language`/`source_code`)
 gets `internal_error`; a missing `stdin` defaults to `""`.
 
 **Sandbox:** each request gets a per-call temp directory (`mplab-cpp-*`,
-removed afterwards). The compile step runs under rlimits (2 GB address
-space, CPU limit 11 s, no core dumps) with `TMPDIR` pointed into the temp
-dir; the program runs under rlimits (256 MB address space, CPU limit 6 s,
-no core dumps), each process in its own session so a timeout can SIGKILL
-the whole process group. Network is blocked best-effort with
-`unshare --net` when it works on this host; otherwise the run proceeds
-directly and the module writes one warning line to its own stderr (the
-controller's log channel, DESIGN.md §5.7). Documented residuals: isolation
-is same-uid only (no setuid/chroot), a grandchild that calls `setsid()`
-escapes the process-group kill, and captured output is buffered by
-`communicate()` (bounded by the 64 KB truncation and the rlimits). No
-Docker is needed.
+removed afterwards) and runs both steps in throwaway `gcc:13` containers named
+`mplab-cpp-compile-<hex>` and `mplab-cpp-run-<hex>`:
 
-**Host requirements:** Python 3, g++, and optionally `unshare`
-(util-linux) for network blocking.
+- `--network none --memory=256m --memory-swap=256m --cpus=1 --pids-limit=64`
+- `--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --ulimit core=0`
+- `--cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)"`
+- Compile step mounts `/code` read-write with `timeout --kill-after=1 10` (`g++ main.cpp -o prog`); non-zero exit or timeout maps to `compile_error`.
+- Run step mounts `/code` read-only (`:ro`) with `timeout --kill-after=1 5` (`./prog`); exit `124` maps to `timeout`, `137` (OOM/`SIGKILL`) and other non-zero exits map to `runtime_error` (preserving `128 + signal` and appending `killed by signal SIGxxx`).
+- On a host-side timeout, the executor also runs `docker kill <name>` so no container is left running (controller/DESIGN.md §5.4 and §7).
+- Note on timing: `execution_time_ms` includes container start-up overhead (typically about 0.3–1 s).
+
+**Host requirements:** Python 3, Docker, and the pinned image (`docker pull gcc:13`).
 
 **Committing the launcher's execute bit:**
 
@@ -173,6 +173,9 @@ git add --chmod=+x languages/cpp/execute
 ```bash
 python3 -m unittest discover -s languages/cpp/tests -v
 ```
+
+Contract and mocked Docker unit tests always run; end-to-end tests skip
+automatically with a clear message when Docker or `gcc:13` is unavailable.
 
 ## Concept demonstration (Task D)
 
