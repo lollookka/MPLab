@@ -1,15 +1,22 @@
 package mplab.javarunner;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Dependency-free test suite for the Java module (unit + HTTP integration).
+ * Dependency-free test suite for the Java module checking conformance to API_SPEC.md v1.1.
  * Run with scripts/test.ps1 or scripts/test.sh. Exit code is non-zero if any test fails.
  */
 public final class ModuleTests {
@@ -18,17 +25,48 @@ public final class ModuleTests {
     private static int passed;
 
     private static JavaExecutor executor;
+    private static long testTimeLimitMs = 3000;
 
     public static void main(String[] args) throws Exception {
         ExecutorConfig config = ExecutorConfig.fromEnvironment();
-        config.runTimeLimitMs = 3000;
+        config.runTimeLimitMs = testTimeLimitMs;
         config.maxOutputBytes = 10_000;
         config.memoryMb = 64;
         executor = new JavaExecutor(config);
         System.out.println("Toolchain: " + executor.version() + "   sandbox: " + executor.sandboxName());
         System.out.println();
 
-        // --- unit: JSON + source analysis -------------------------------------------------------
+        // --- unit: spec defaults, Docker command hygiene, JSON, source analysis -----------------
+        test("spec: only the 6 API_SPEC statuses exist", () -> {
+            check(ExecutionStatus.values().length == 6, "count=" + ExecutionStatus.values().length);
+            Set<String> expected = Set.of("success", "compile_error", "runtime_error",
+                    "timeout", "unsupported_language", "internal_error");
+            for (ExecutionStatus s : ExecutionStatus.values()) {
+                check(expected.contains(s.wire()), "unexpected status " + s.wire());
+            }
+        });
+        test("spec: ExecutorConfig defaults match API_SPEC §4 & docker", () -> {
+            ExecutorConfig d = new ExecutorConfig();
+            check("docker".equals(d.sandbox), "sandbox=" + d.sandbox);
+            check(d.compileTimeLimitMs == 10_000, "compileLimit=" + d.compileTimeLimitMs);
+            check(d.runTimeLimitMs == 5_000, "runLimit=" + d.runTimeLimitMs);
+            check(d.memoryMb == 256, "memoryMb=" + d.memoryMb);
+            check(d.maxOutputBytes == 65_536, "maxOutputBytes=" + d.maxOutputBytes);
+        });
+        test("spec: Docker sandbox uses 256m, mplab- name, umask 000", () -> {
+            Sandbox.Docker docker = new Sandbox.Docker("eclipse-temurin:21-jdk", 256);
+            String cname = Sandbox.newContainerName();
+            check(cname.startsWith("mplab-"), "name=" + cname);
+            List<String> cmd = docker.command("javac", List.of("Main.java"), Path.of("/tmp/work"), true, 10_000, cname);
+            int nameIdx = cmd.indexOf("--name");
+            check(nameIdx >= 0 && cmd.get(nameIdx + 1).equals(cname), "missing --name");
+            int memIdx = cmd.indexOf("--memory");
+            check(memIdx >= 0 && "256m".equals(cmd.get(memIdx + 1)), "memory=" + cmd.get(memIdx + 1));
+            int swapIdx = cmd.indexOf("--memory-swap");
+            check(swapIdx >= 0 && "256m".equals(cmd.get(swapIdx + 1)), "swap=" + cmd.get(swapIdx + 1));
+            check(cmd.contains("--network") && cmd.contains("none"), "missing --network none");
+            check(cmd.stream().anyMatch(s -> s.contains("umask 000")), "missing umask 000 for package cleanup");
+        });
         test("json round trip", () -> {
             Object o = Json.parse("{\"a\":\"x\\n\\u00e9\",\"b\":[1,2.5,true,null]}");
             check(Json.write(o).equals("{\"a\":\"x\\né\",\"b\":[1,2.5,true,null]}"), "got " + Json.write(o));
@@ -58,12 +96,13 @@ public final class ModuleTests {
             check(a.fileBaseName.equals("App") && a.mainClass.equals("demo.app.App"), a.fileBaseName + "/" + a.mainClass);
         });
 
-        // --- executor: the four scenarios required by Task E -----------------------------------
-        test("success: hello world", () -> {
+        // --- executor: API_SPEC §2, §3, §4 conformance ------------------------------------------
+        test("success: hello world (exit 0, time >= 0)", () -> {
             ExecutionResult r = run("public class Main { public static void main(String[] a) { System.out.println(10 + 20); } }", "");
             expect(r, ExecutionStatus.SUCCESS);
             check(r.stdout().equals("30\n"), "stdout=" + r.stdout());
-            check(r.exitCode() == 0, "exit=" + r.exitCode());
+            check(Integer.valueOf(0).equals(r.exitCode()), "exit=" + r.exitCode());
+            check(r.executionTimeMs() != null && r.executionTimeMs() >= 0, "time=" + r.executionTimeMs());
         });
         test("success: reads stdin", () -> {
             ExecutionResult r = run("import java.util.Scanner;\npublic class Main { public static void main(String[] a) {"
@@ -92,54 +131,101 @@ public final class ModuleTests {
             expect(r, ExecutionStatus.SUCCESS);
             check(r.stderr().equals("warn\n"), "stderr=" + r.stderr());
         });
-        test("compile error: missing semicolon", () -> {
+        test("compile error: missing semicolon (null exit & time)", () -> {
             ExecutionResult r = run("public class Main {\n  public static void main(String[] a) {\n    int x = 5\n  }\n}", "");
             expect(r, ExecutionStatus.COMPILE_ERROR);
-            check("compile".equals(r.stage()), "stage=" + r.stage());
+            check(r.exitCode() == null, "exit_code must be null, got " + r.exitCode());
+            check(r.executionTimeMs() == null, "execution_time_ms must be null, got " + r.executionTimeMs());
             check(r.stderr().contains("Main.java:3: error: ';' expected"), "stderr=" + r.stderr());
             check(!r.stderr().contains("mplab-java-"), "temp path leaked: " + r.stderr());
         });
-        test("compile error: type mismatch (static type checking)", () -> {
+        test("compile error: type mismatch (null exit & time)", () -> {
             ExecutionResult r = run("public class Main { public static void main(String[] a) { int n = \"text\"; } }", "");
             expect(r, ExecutionStatus.COMPILE_ERROR);
+            check(r.exitCode() == null && r.executionTimeMs() == null, "exit=" + r.exitCode() + " time=" + r.executionTimeMs());
             check(r.stderr().contains("incompatible types"), "stderr=" + r.stderr());
+        });
+        test("compile timeout -> compile_error (null exit & time)", () -> {
+            ExecutorConfig fast = ExecutorConfig.fromEnvironment();
+            fast.compileTimeLimitMs = 1; // force javac timeout
+            JavaExecutor fastExec = new JavaExecutor(fast);
+            ExecutionResult r = fastExec.execute(new ExecutionRequest("java",
+                    "public class Main { public static void main(String[] a) { System.out.println(1); } }", ""));
+            expect(r, ExecutionStatus.COMPILE_ERROR);
+            check(r.exitCode() == null && r.executionTimeMs() == null, "exit=" + r.exitCode() + " time=" + r.executionTimeMs());
+            check(!r.stderr().isBlank(), "stderr must explain compile timeout");
         });
         test("runtime error: uncaught exception", () -> {
             ExecutionResult r = run("public class Main {\n public static void main(String[] a) {\n  int z = 0;\n  System.out.println(10 / z);\n }\n}", "");
             expect(r, ExecutionStatus.RUNTIME_ERROR);
-            check(r.exitCode() == 1, "exit=" + r.exitCode());
+            check(Integer.valueOf(1).equals(r.exitCode()), "exit=" + r.exitCode());
+            check(r.executionTimeMs() != null && r.executionTimeMs() >= 0, "time=" + r.executionTimeMs());
             check(r.stderr().contains("java.lang.ArithmeticException: / by zero"), "stderr=" + r.stderr());
-            check(r.message().contains("ArithmeticException"), "message=" + r.message());
         });
         test("runtime error: System.exit(3)", () -> {
             ExecutionResult r = run("public class Main { public static void main(String[] a) { System.exit(3); } }", "");
             expect(r, ExecutionStatus.RUNTIME_ERROR);
-            check(r.exitCode() == 3, "exit=" + r.exitCode());
+            check(Integer.valueOf(3).equals(r.exitCode()), "exit=" + r.exitCode());
+            check(r.executionTimeMs() != null, "time=null");
         });
         test("runtime error: no main method", () -> {
             ExecutionResult r = run("public class Main { static void hello() {} }", "");
             expect(r, ExecutionStatus.RUNTIME_ERROR);
+            check(r.exitCode() != null && r.exitCode() != 0, "exit=" + r.exitCode());
         });
-        test("timeout: infinite loop is killed", () -> {
+        test("timeout: exit_code=null, execution_time_ms=limit", () -> {
             ExecutionResult r = run("public class Main { public static void main(String[] a) { while (true) { } } }", "");
             expect(r, ExecutionStatus.TIMEOUT);
             check(r.exitCode() == null, "exit=" + r.exitCode());
+            check(Long.valueOf(testTimeLimitMs).equals(r.executionTimeMs()),
+                    "expected exact limit " + testTimeLimitMs + " but got " + r.executionTimeMs());
         });
-        test("memory: huge allocation", () -> {
+        test("memory limit: huge allocation -> runtime_error", () -> {
             ExecutionResult r = run("public class Main { public static void main(String[] a) { long[][] x = new long[1000][];"
                     + " for (int i = 0; i < 1000; i++) x[i] = new long[1_000_000]; } }", "");
-            expect(r, ExecutionStatus.MEMORY_LIMIT_EXCEEDED);
+            expect(r, ExecutionStatus.RUNTIME_ERROR);
+            check(r.exitCode() != null && r.exitCode() != 0, "exit=" + r.exitCode());
+            check(r.executionTimeMs() != null, "time=null");
         });
         test("output limit: output is truncated", () -> {
             ExecutionResult r = run("public class Main { public static void main(String[] a) { for (int i = 0; i < 100000; i++) System.out.println(i); } }", "");
             check(r.truncated(), "truncated=false");
             check(r.stdout().length() <= 10_000, "len=" + r.stdout().length());
         });
-        test("invalid request: empty source", () -> expect(run("   ", ""), ExecutionStatus.INVALID_REQUEST));
-        test("unsupported language passed to java module", () ->
-                expect(executor.execute(new ExecutionRequest("python", "print(1)", "")), ExecutionStatus.UNSUPPORTED_LANGUAGE));
+        test("empty source -> compile_error (null exit & time)", () -> {
+            ExecutionResult r = run("   ", "");
+            expect(r, ExecutionStatus.COMPILE_ERROR);
+            check(r.exitCode() == null && r.executionTimeMs() == null, "exit=" + r.exitCode() + " time=" + r.executionTimeMs());
+        });
+        test("unsupported language (null exit & time)", () -> {
+            ExecutionResult r = executor.execute(new ExecutionRequest("python", "print(1)", ""));
+            expect(r, ExecutionStatus.UNSUPPORTED_LANGUAGE);
+            check(r.exitCode() == null && r.executionTimeMs() == null, "exit=" + r.exitCode() + " time=" + r.executionTimeMs());
+        });
 
-        // --- HTTP integration --------------------------------------------------------------------
+        // --- CLI contract (API_SPEC §7): stdin -> 5-field JSON on stdout ------------------------
+        test("cli: CliMain outputs exact 5 spec fields", () -> {
+            InputStream origIn = System.in;
+            PrintStream origOut = System.out;
+            try {
+                String reqJson = "{\"language\":\"java\",\"source_code\":\"public class Main{public static void main(String[] a){System.out.print(42);}}\",\"stdin\":\"\"}";
+                System.setIn(new ByteArrayInputStream(reqJson.getBytes(StandardCharsets.UTF_8)));
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                System.setOut(new PrintStream(baos, true, StandardCharsets.UTF_8));
+                CliMain.main(new String[0]);
+                String out = baos.toString(StandardCharsets.UTF_8).trim();
+                Map<?, ?> m = (Map<?, ?>) Json.parse(out);
+                check(m.keySet().equals(Set.of("status", "stdout", "stderr", "exit_code", "execution_time_ms")),
+                        "keys=" + m.keySet());
+                check("success".equals(m.get("status")) && "42".equals(m.get("stdout"))
+                        && Long.valueOf(0).equals(m.get("exit_code")), out);
+            } finally {
+                System.setIn(origIn);
+                System.setOut(origOut);
+            }
+        });
+
+        // --- Dev ApiServer HTTP integration (API_SPEC §6 & §2) ----------------------------------
         ApiServer server = new ApiServer("127.0.0.1", 0, null, config);
         server.start();
         String base = "http://127.0.0.1:" + server.port();
@@ -149,12 +235,15 @@ public final class ModuleTests {
                 HttpResponse<String> res = get(http, base + "/api/health");
                 check(res.statusCode() == 200 && res.body().contains("\"status\":\"ok\""), res.body());
             });
-            test("http: GET /api/languages lists 10 languages", () -> {
+            test("http: GET /api/languages matches API_SPEC §6 array", () -> {
                 HttpResponse<String> res = get(http, base + "/api/languages");
-                Map<?, ?> m = (Map<?, ?>) Json.parse(res.body());
-                check(((List<?>) m.get("languages")).size() == 10, res.body());
+                List<?> list = (List<?>) Json.parse(res.body());
+                check(list.size() == 10, "size=" + list.size());
+                Map<?, ?> javaEntry = (Map<?, ?>) list.get(2);
+                check("java".equals(javaEntry.get("value")) && "Java".equals(javaEntry.get("name"))
+                        && Boolean.TRUE.equals(javaEntry.get("available")), res.body());
             });
-            test("http: POST /api/execute java (brief example)", () -> {
+            test("http: POST /api/execute java", () -> {
                 HttpResponse<String> res = post(http, base + "/api/execute",
                         "{\"language\":\"java\",\"source_code\":\"public class Main{public static void main(String[] a){System.out.println(10 + 20);}}\",\"stdin\":\"\"}");
                 Map<?, ?> m = (Map<?, ?>) Json.parse(res.body());
@@ -164,11 +253,15 @@ public final class ModuleTests {
             });
             test("http: unsupported language -> 400 unsupported_language", () -> {
                 HttpResponse<String> res = post(http, base + "/api/execute", "{\"language\":\"cobol\",\"source_code\":\"x\"}");
-                check(res.statusCode() == 400 && res.body().contains("\"unsupported_language\""), res.statusCode() + " " + res.body());
+                Map<?, ?> m = (Map<?, ?>) Json.parse(res.body());
+                check(res.statusCode() == 400 && "unsupported_language".equals(m.get("status"))
+                        && m.get("exit_code") == null && m.get("execution_time_ms") == null, res.body());
             });
-            test("http: malformed JSON -> 400 invalid_request", () -> {
+            test("http: malformed JSON -> 400 internal_error", () -> {
                 HttpResponse<String> res = post(http, base + "/api/execute", "{oops");
-                check(res.statusCode() == 400 && res.body().contains("\"invalid_request\""), res.statusCode() + " " + res.body());
+                Map<?, ?> m = (Map<?, ?>) Json.parse(res.body());
+                check(res.statusCode() == 400 && "internal_error".equals(m.get("status"))
+                        && m.get("exit_code") == null && m.get("execution_time_ms") == null, res.body());
             });
             test("http: GET /api/execute -> 405", () ->
                     check(get(http, base + "/api/execute").statusCode() == 405, "expected 405"));

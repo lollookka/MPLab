@@ -290,7 +290,7 @@ export function renderPlayground(container, params) {
   loadExamples();
   getLanguages().then((list) => {
     if (!list) return;
-    availability = new Map(list.map((l) => [l.id, l]));
+    availability = new Map(list.map((l) => [l.value, l]));
     for (const opt of langSelect.options) {
       const a = availability.get(opt.value);
       const base = languageById(opt.value).name;

@@ -1,9 +1,10 @@
 #!/usr/bin/env sh
-# Start the Java module API + shared web interface on http://127.0.0.1:8080
-#   PORT=9000 sh scripts/run-server.sh              change port
-#   MPLAB_SANDBOX=docker sh scripts/run-server.sh   run programs in containers (faculty VM)
+# Local development server only (do NOT run on the faculty VM).
+#   PORT=9000 sh scripts/run-server.sh
 set -e
 cd "$(dirname "$0")/.."
+: "${MPLAB_SANDBOX:=local}"
+export MPLAB_SANDBOX
 [ -d build/classes ] || sh scripts/build.sh
-exec java -cp build/classes mplab.javarunner.ApiServer --port "${PORT:-8080}" \
+exec java -cp build/classes mplab.javarunner.ApiServer --host 127.0.0.1 --port "${PORT:-8080}" \
   --static ../../frontend --examples examples "$@"

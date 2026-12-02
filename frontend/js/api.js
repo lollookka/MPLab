@@ -6,10 +6,14 @@ async function request(path, options = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs || config.requestTimeoutMs);
   try {
+    const headers = { ...(options.headers || {}) };
+    if (options.body !== undefined && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
     const res = await fetch(config.apiBase + path, {
       ...options,
       signal: controller.signal,
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      headers,
     });
     let body = null;
     try {
@@ -53,10 +57,18 @@ export async function execute({ language, source_code, stdin }) {
   };
 }
 
-/** GET /languages -> [{ id, name, available, version }] or null if the endpoint is missing. */
+/** GET /languages -> [{ value, name, available }] (API_SPEC.md v1.1 §6) or null if unavailable. */
 export async function getLanguages() {
   const r = await request("/languages", { method: "GET", timeoutMs: 8000 });
-  return r.ok && r.body && Array.isArray(r.body.languages) ? r.body.languages : null;
+  if (!r.ok || !r.body) return null;
+  const raw = Array.isArray(r.body) ? r.body : Array.isArray(r.body.languages) ? r.body.languages : null;
+  if (!raw) return null;
+  return raw.map((l) => ({
+    value: l.value ?? l.id,
+    name: l.name,
+    available: Boolean(l.available),
+    version: l.version ?? null,
+  }));
 }
 
 /** GET /examples/{lang} -> [{ id, title, concept, source_code }] (empty when none). */

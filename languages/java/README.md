@@ -1,64 +1,77 @@
 # MPLab Java Module (Group 3)
 
-Compiles and runs Java programs for MPLab through the shared execution API.
+Compiles and runs Java programs for MPLab following [`API_SPEC.md`](../../API_SPEC.md) (v1.1).
 
+## Controller Entry Point (`API_SPEC.md` §7)
+
+The execution controller invokes `languages/java/execute`, which reads one JSON request on stdin, prints one JSON response on stdout, and exits with code `0` without writing anything into the repository:
+
+```bash
+printf '%s' '{"language":"java","source_code":"public class Main { public static void main(String[] a) { System.out.println(10 + 20); } }","stdin":""}' | languages/java/execute
 ```
-POST /api/execute   {"language":"java","source_code":"...","stdin":""}
-→ {"status":"success","stdout":"30\n","stderr":"","exit_code":0, ...}
+
+Response format (`API_SPEC.md` §2 & §3):
+
+```json
+{"status":"success","stdout":"30\n","stderr":"","exit_code":0,"execution_time_ms":85}
 ```
 
-## Quick start
+## Host Requirements (`API_SPEC.md` §7.7)
 
-Requirements: **JDK 17 or newer** (OpenJDK 21 recommended). Nothing else is needed: no Maven, no internet.
+* **JDK 17 or newer** (`javac` and `java` on `PATH`; OpenJDK 21 recommended) — no Maven, no internet needed to build.
+* **Docker** (default sandbox: `MPLAB_SANDBOX=docker`) with the OpenJDK image pulled on the host:
+  ```bash
+  docker pull eclipse-temurin:21-jdk
+  ```
 
-| | Windows (PowerShell) | Linux / macOS |
+## Configuration
+
+Defaults match `API_SPEC.md` §4:
+
+| Env variable | Default | Notes |
 |---|---|---|
-| Build | `.\scripts\build.ps1` | `sh scripts/build.sh` |
-| Test (27 tests) | `.\scripts\test.ps1` | `sh scripts/test.sh` |
-| Run API + UI | `.\scripts\run-server.ps1` | `sh scripts/run-server.sh` |
-
-Then open http://127.0.0.1:8080.
+| `MPLAB_SANDBOX` | `docker` | `docker` (default, VM/production) or `local` (**dev only**) |
+| `MPLAB_DOCKER_IMAGE` | `eclipse-temurin:21-jdk` | Container image for compile & run |
+| `MPLAB_JAVA_HOME` | `$JAVA_HOME` | JDK path used in `local` dev mode |
+| `MPLAB_JAVA_TIME_LIMIT_MS` | `5000` | Run time limit (5 s) |
+| `MPLAB_JAVA_COMPILE_LIMIT_MS` | `10000` | Compile time limit (10 s) |
+| `MPLAB_JAVA_MEMORY_MB` | `256` | Container / JVM memory limit (256 MB) |
+| `MPLAB_MAX_OUTPUT_BYTES` | `65536` | stdout/stderr cap (64 KB) |
+| `MPLAB_MAX_CONCURRENT` | `4` | Parallel executions |
 
 ## Layout
 
 ```
 languages/java/
+├── execute                     executable module entry point (API_SPEC.md §7)
 ├── src/main/java/mplab/javarunner/
-│   ├── LanguageExecutor.java   interface shared by all language modules
-│   ├── JavaExecutor.java       compile → run → classify
+│   ├── CliMain.java            stdin -> JavaExecutor -> stdout CLI entry point
+│   ├── LanguageExecutor.java   module interface
+│   ├── JavaExecutor.java       compile -> run -> classify (6 spec statuses)
 │   ├── SourceAnalyzer.java     file name + main class detection
 │   ├── ProcessRunner.java      process, stdin, timeout, output cap
-│   ├── Sandbox.java            local (dev) / docker (VM)
+│   ├── Sandbox.java            docker (default, mplab-* containers) / local (dev)
 │   ├── ExecutionRequest.java   ┐
-│   ├── ExecutionResult.java    ├ API types
+│   ├── ExecutionResult.java    ├ API types (API_SPEC.md §2–§3)
 │   ├── ExecutionStatus.java    ┘
 │   ├── ExecutorConfig.java     limits from environment variables
-│   ├── ApiServer.java          HTTP endpoints + static UI
+│   ├── ApiServer.java          local-development HTTP server (dev only)
 │   └── Json.java               dependency-free JSON
 ├── src/test/java/.../ModuleTests.java
-├── examples/          Task D concept programs (served at /api/examples/java)
+├── examples/          Task D concept programs
 ├── cli-experiments/   Task B command-line demo programs
 └── scripts/           build / test / run-server (.ps1 and .sh)
 ```
 
-## Configuration
+## Local Development & Testing
 
-| Env variable | Default | |
+| | Windows (PowerShell) | Linux / macOS |
 |---|---|---|
-| `MPLAB_SANDBOX` | `local` | `docker` on the VM |
-| `MPLAB_DOCKER_IMAGE` | `eclipse-temurin:21-jdk` | |
-| `MPLAB_JAVA_HOME` | `$JAVA_HOME` | |
-| `MPLAB_JAVA_TIME_LIMIT_MS` | `5000` | |
-| `MPLAB_JAVA_COMPILE_LIMIT_MS` | `20000` | |
-| `MPLAB_JAVA_MEMORY_MB` | `256` | |
-| `MPLAB_MAX_OUTPUT_BYTES` | `65536` | |
-| `MPLAB_MAX_CONCURRENT` | `4` | |
+| Build | `.\scripts\build.ps1` | `sh scripts/build.sh` |
+| Test | `.\scripts\test.ps1` | `sh scripts/test.sh` |
+| Dev server *(dev only)* | `.\scripts\run-server.ps1` | `sh scripts/run-server.sh` |
 
-Server flags: `--host 127.0.0.1 --port 8080 --static ../../frontend --examples examples`.
+> **Warning — `ApiServer` is for local development only.**
+> Do **not** run `ApiServer` on the faculty VM, and never bind it to `0.0.0.0` with `MPLAB_SANDBOX=local` (it refuses to start in that configuration). On the VM, all traffic goes through the Group 2 execution controller calling `languages/java/execute`.
 
-## Using it from the execution controller (Group 2)
-
-* **Over HTTP:** forward requests with `language == "java"` to `http://127.0.0.1:<port>/api/execute`. The response is already in the shared format.
-* **In-process (if the controller is Java):** `new JavaExecutor(ExecutorConfig.fromEnvironment()).execute(new ExecutionRequest("java", code, stdin)).toJson()`. Only the *tooling* runs in-process; the submitted program still runs in a child process or container.
-
-See [`docs/week1/04-api-proposal.md`](../../docs/week1/04-api-proposal.md) for every status value.
+See [`API_SPEC.md`](../../API_SPEC.md) for the authoritative status values, limits, and module contract.
