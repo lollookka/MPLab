@@ -33,8 +33,12 @@ public final class JavaExecutor implements LanguageExecutor {
     private volatile String cachedVersion;
 
     public JavaExecutor(ExecutorConfig config) {
+        this(config, Sandbox.fromConfig(config));
+    }
+
+    JavaExecutor(ExecutorConfig config, Sandbox sandbox) {
         this.config = config;
-        this.sandbox = Sandbox.fromConfig(config);
+        this.sandbox = sandbox;
         this.slots = new Semaphore(Math.max(1, config.maxConcurrent));
     }
 
@@ -146,6 +150,15 @@ public final class JavaExecutor implements LanguageExecutor {
                     .stage("compile").stderr(err).exitCode(null).executionTimeMs(null)
                     .compileTimeMs(c.elapsedMs).truncated(c.truncated);
         }
+        if (isSandboxError(c)) {
+            String err = (c.stderr + c.stdout).trim();
+            String msg = "Docker sandbox error during compilation (exit " + c.exitCode + ")";
+            return ExecutionResult.of(ExecutionStatus.INTERNAL_ERROR, msg)
+                    .stage("compile")
+                    .stderr(err.isEmpty() ? msg + "\n" : err + "\n")
+                    .exitCode(null).executionTimeMs(null)
+                    .compileTimeMs(c.elapsedMs).truncated(c.truncated);
+        }
         if (c.exitCode == null || c.exitCode != 0) {
             String diagnostics = (c.stderr + c.stdout).trim();
             return ExecutionResult.of(ExecutionStatus.COMPILE_ERROR, summariseCompileErrors(diagnostics))
@@ -173,12 +186,21 @@ public final class JavaExecutor implements LanguageExecutor {
                 .stage("run").stdout(r.stdout).stderr(r.stderr).exitCode(r.exitCode)
                 .compileTimeMs(c.elapsedMs).executionTimeMs(r.elapsedMs).truncated(r.truncated);
 
-        if (r.timedOut || isSandboxTimeout(r) || r.elapsedMs > config.runTimeLimitMs + 1000) {
+        if (r.timedOut || isSandboxTimeout(r)) {
             // API_SPEC §3: timeout -> exit_code: null, execution_time_ms: the time limit
             return res.status(ExecutionStatus.TIMEOUT)
                     .exitCode(null)
                     .executionTimeMs(config.runTimeLimitMs)
                     .message("Program exceeded the time limit of " + config.runTimeLimitMs + " ms");
+        }
+        if (isSandboxError(r)) {
+            String msg = "Docker sandbox error during execution (exit " + r.exitCode + ")";
+            return res.status(ExecutionStatus.INTERNAL_ERROR)
+                    .stdout("")
+                    .stderr(r.stderr.isBlank() ? msg + "\n" : r.stderr)
+                    .exitCode(null)
+                    .executionTimeMs(null)
+                    .message(msg);
         }
         if (r.stderr.contains("java.lang.OutOfMemoryError")
                 || (sandbox.memoryKilledExitCode() != null && sandbox.memoryKilledExitCode().equals(r.exitCode))) {
@@ -209,6 +231,13 @@ public final class JavaExecutor implements LanguageExecutor {
 
     private boolean isSandboxTimeout(ProcessRunner.Outcome o) {
         return sandbox.timeoutExitCode() != null && sandbox.timeoutExitCode().equals(o.exitCode);
+    }
+
+    private boolean isSandboxError(ProcessRunner.Outcome o) {
+        if (!"docker".equals(sandbox.name()) || o.exitCode == null) {
+            return false;
+        }
+        return o.exitCode == 125 || o.exitCode == 126 || o.exitCode == 127;
     }
 
     /** "2 compilation errors; first at line 3: ';' expected". */

@@ -6,7 +6,7 @@ const params = new URLSearchParams(location.search);
 
 export const config = {
   apiBase: (params.get("api") || window.MPLAB_API_BASE || "/api").replace(/\/$/, ""),
-  requestTimeoutMs: 30000,
+  requestTimeoutMs: 65000,
   healthPollMs: 15000,
   maxSourceBytes: 64 * 1024,
 };

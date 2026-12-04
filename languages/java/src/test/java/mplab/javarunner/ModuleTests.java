@@ -31,7 +31,9 @@ public final class ModuleTests {
         ExecutorConfig config = ExecutorConfig.fromEnvironment();
         config.runTimeLimitMs = testTimeLimitMs;
         config.maxOutputBytes = 10_000;
-        config.memoryMb = 64;
+        if ("local".equalsIgnoreCase(config.sandbox)) {
+            config.memoryMb = 64;
+        }
         executor = new JavaExecutor(config);
         System.out.println("Toolchain: " + executor.version() + "   sandbox: " + executor.sandboxName());
         System.out.println();
@@ -66,6 +68,11 @@ public final class ModuleTests {
             check(swapIdx >= 0 && "256m".equals(cmd.get(swapIdx + 1)), "swap=" + cmd.get(swapIdx + 1));
             check(cmd.contains("--network") && cmd.contains("none"), "missing --network none");
             check(cmd.stream().anyMatch(s -> s.contains("umask 000")), "missing umask 000 for package cleanup");
+            int shIdx = cmd.indexOf("-c");
+            check(shIdx >= 0 && cmd.get(shIdx + 1).contains("exec timeout --kill-after=1 \"$@\""),
+                    "unexpected sh -c wrapper: " + (shIdx >= 0 ? cmd.get(shIdx + 1) : "missing"));
+            check(cmd.subList(shIdx + 2, cmd.size()).equals(List.of("_", "10", "javac", "Main.java")),
+                    "unexpected trailing args: " + cmd.subList(shIdx + 2, cmd.size()));
         });
         test("json round trip", () -> {
             Object o = Json.parse("{\"a\":\"x\\n\\u00e9\",\"b\":[1,2.5,true,null]}");
@@ -202,6 +209,31 @@ public final class ModuleTests {
             expect(r, ExecutionStatus.UNSUPPORTED_LANGUAGE);
             check(r.exitCode() == null && r.executionTimeMs() == null, "exit=" + r.exitCode() + " time=" + r.executionTimeMs());
         });
+        test("docker: compile/run exits 125, 126, 127 -> internal_error", () -> {
+            for (int code : new int[] {125, 126, 127}) {
+                JavaExecutor compileErr = new JavaExecutor(new ExecutorConfig(), fakeDockerSandbox(code, 0, 0));
+                ExecutionResult cr = compileErr.execute(new ExecutionRequest("java", "class Main{}", ""));
+                expect(cr, ExecutionStatus.INTERNAL_ERROR);
+                check(cr.exitCode() == null && cr.executionTimeMs() == null,
+                        "compile exit " + code + ": exit=" + cr.exitCode() + " time=" + cr.executionTimeMs());
+
+                JavaExecutor runErr = new JavaExecutor(new ExecutorConfig(), fakeDockerSandbox(0, code, 0));
+                ExecutionResult rr = runErr.execute(new ExecutionRequest("java", "class Main{}", ""));
+                expect(rr, ExecutionStatus.INTERNAL_ERROR);
+                check(rr.exitCode() == null && rr.executionTimeMs() == null,
+                        "run exit " + code + ": exit=" + rr.exitCode() + " time=" + rr.executionTimeMs());
+            }
+        });
+        test("docker: slow startup + exit 0 is success, not timeout", () -> {
+            ExecutorConfig slowCfg = new ExecutorConfig();
+            slowCfg.runTimeLimitMs = 200;
+            JavaExecutor slowExec = new JavaExecutor(slowCfg, fakeDockerSandbox(0, 0, 1300));
+            ExecutionResult r = slowExec.execute(new ExecutionRequest("java", "class Main{}", ""));
+            expect(r, ExecutionStatus.SUCCESS);
+            check(Integer.valueOf(0).equals(r.exitCode()), "exit=" + r.exitCode());
+            check(r.executionTimeMs() != null && r.executionTimeMs() > slowCfg.runTimeLimitMs + 1000,
+                    "expected elapsed > limit+1000, got " + r.executionTimeMs());
+        });
 
         // --- CLI contract (API_SPEC §7): stdin -> 5-field JSON on stdout ------------------------
         test("cli: CliMain outputs exact 5 spec fields", () -> {
@@ -231,10 +263,6 @@ public final class ModuleTests {
         String base = "http://127.0.0.1:" + server.port();
         HttpClient http = HttpClient.newHttpClient();
         try {
-            test("http: GET /api/health", () -> {
-                HttpResponse<String> res = get(http, base + "/api/health");
-                check(res.statusCode() == 200 && res.body().contains("\"status\":\"ok\""), res.body());
-            });
             test("http: GET /api/languages matches API_SPEC §6 array", () -> {
                 HttpResponse<String> res = get(http, base + "/api/languages");
                 List<?> list = (List<?>) Json.parse(res.body());
@@ -317,5 +345,19 @@ public final class ModuleTests {
     private static HttpResponse<String> post(HttpClient c, String url, String json) throws Exception {
         return c.send(HttpRequest.newBuilder(URI.create(url)).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static Sandbox fakeDockerSandbox(int compileExit, int runExit, long runSleepMs) {
+        return new Sandbox() {
+            @Override public String name() { return "docker"; }
+            @Override public Integer timeoutExitCode() { return 124; }
+            @Override public Integer memoryKilledExitCode() { return 137; }
+            @Override public List<String> command(String tool, List<String> args, Path workDir, boolean writable, long timeoutMs, String containerName) {
+                int code = "javac".equals(tool) ? compileExit : runExit;
+                String sleep = !"javac".equals(tool) && runSleepMs > 0
+                        ? String.format("sleep %.2f; ", runSleepMs / 1000.0) : "";
+                return List.of("sh", "-c", sleep + "exit " + code);
+            }
+        };
     }
 }

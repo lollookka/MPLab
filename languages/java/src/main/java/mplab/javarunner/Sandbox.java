@@ -136,7 +136,7 @@ public interface Sandbox {
             if (writable) {
                 // umask 000 ensures any package subdirectories created by javac (as nobody)
                 // remain world-writable so the host user can always delete the temp directory.
-                cmd.addAll(List.of("sh", "-c", "umask 000 && exec timeout --kill-after=1 \"$1\" \"$2\" \"$@\"",
+                cmd.addAll(List.of("sh", "-c", "umask 000 && exec timeout --kill-after=1 \"$@\"",
                         "_", String.valueOf(seconds), tool));
                 cmd.addAll(args);
             } else {

@@ -190,10 +190,10 @@ export function renderPlayground(container, params) {
     badge.textContent = label;
     resultMsg.textContent = r.message || "";
     const meta = [];
-    if (r.exit_code !== undefined && r.exit_code !== null) meta.push("exit " + r.exit_code);
-    if (r.execution_time_ms) meta.push("run " + r.execution_time_ms + " ms");
-    if (r.compile_time_ms) meta.push("compile " + r.compile_time_ms + " ms");
-    if (r.round_trip_ms) meta.push("total " + r.round_trip_ms + " ms");
+    if (r.exit_code != null) meta.push("exit " + r.exit_code);
+    if (r.execution_time_ms != null) meta.push("run " + r.execution_time_ms + " ms");
+    if (r.compile_time_ms != null) meta.push("compile " + r.compile_time_ms + " ms");
+    if (r.round_trip_ms != null) meta.push("total " + r.round_trip_ms + " ms");
     resultMeta.textContent = meta.join(" · ");
 
     const diags = parseDiagnostics(r.stderr || "");

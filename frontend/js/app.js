@@ -34,8 +34,9 @@ async function pollHealth() {
   const { up, info } = await health();
   statusEl.classList.toggle("up", up);
   statusEl.classList.toggle("down", !up);
+  const avail = Array.isArray(info) ? info.filter((l) => l.available).length : null;
   statusEl.title = up
-    ? `API online (${config.apiBase})` + (info && info.sandbox ? ` · sandbox: ${info.sandbox}` : "")
+    ? `API online (${config.apiBase})` + (avail !== null ? ` · ${avail}/${info.length} languages available` : "")
     : `API offline - cannot reach ${config.apiBase}`;
   statusEl.querySelector(".label").textContent = up ? "API online" : "API offline";
 }

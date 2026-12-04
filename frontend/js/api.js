@@ -77,8 +77,11 @@ export async function getExamples(language) {
   return r.ok && r.body && Array.isArray(r.body.examples) ? r.body.examples : [];
 }
 
-/** GET /health -> true/false */
+/** GET /languages -> { up, info } (uses API_SPEC.md §6 GET /api/languages). */
 export async function health() {
-  const r = await request("/health", { method: "GET", timeoutMs: 5000 });
-  return { up: r.ok, info: r.body };
+  const r = await request("/languages", { method: "GET", timeoutMs: 5000 });
+  const list = r.ok && r.body
+    ? (Array.isArray(r.body) ? r.body : Array.isArray(r.body.languages) ? r.body.languages : null)
+    : null;
+  return { up: list !== null, info: list };
 }

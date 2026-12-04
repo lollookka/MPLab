@@ -32,7 +32,6 @@ import java.util.stream.Stream;
  *   <li>{@code POST /api/execute} — shared execution API (Java handled here; the other nine languages
  *       answer {@code unsupported_language});</li>
  *   <li>{@code GET /api/languages} — language list in {@code API_SPEC.md} §6 format;</li>
- *   <li>{@code GET /api/health} — liveness / version probe;</li>
  *   <li>{@code GET /*} — serves the shared web interface (frontend/) for local development.</li>
  * </ul>
  */
@@ -66,7 +65,6 @@ public final class ApiServer {
         server.setExecutor(pool);
         server.createContext("/api/execute", this::handleExecute);
         server.createContext("/api/languages", this::handleLanguages);
-        server.createContext("/api/health", this::handleHealth);
         server.createContext("/api/examples", this::handleExamples);
         server.createContext("/", this::handleStatic);
     }
@@ -161,18 +159,6 @@ public final class ApiServer {
             list.add(m);
         }
         sendJson(ex, 200, Json.write(list));
-    }
-
-    private void handleHealth(HttpExchange ex) throws IOException {
-        if (preflight(ex)) {
-            return;
-        }
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("status", "ok");
-        m.put("module", "java");
-        m.put("version", java.version());
-        m.put("sandbox", java.sandboxName());
-        sendJson(ex, 200, Json.write(m));
     }
 
     /**
