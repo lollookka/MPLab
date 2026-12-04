@@ -1,0 +1,17 @@
+#!/bin/sh
+# MPLab Java module entry point (API_SPEC.md v1.1 Section 7).
+# Reads one JSON request from stdin, prints one JSON response to stdout, exits 0.
+# Writes nothing into the repository and cleans up any temporary build directory.
+set -eu
+
+DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+if [ -f "$DIR/build/classes/mplab/javarunner/CliMain.class" ]; then
+    exec java -cp "$DIR/build/classes" mplab.javarunner.CliMain
+fi
+
+TMP_CLASSES="$(mktemp -d "${TMPDIR:-/tmp}/mplab-java-mod.XXXXXX")"
+trap 'rm -rf "$TMP_CLASSES"' EXIT INT TERM
+
+javac -encoding UTF-8 -d "$TMP_CLASSES" "$DIR"/src/main/java/mplab/javarunner/*.java 1>&2
+java -cp "$TMP_CLASSES" mplab.javarunner.CliMain
