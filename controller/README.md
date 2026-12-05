@@ -2,7 +2,7 @@
 
 **Owner:** Group 2
 
-The single door for running code in MPLab. It serves `POST /api/execute` ([API_SPEC.md](../API_SPEC.md)) and `GET /api/languages`, and hands each request to the module in `languages/<language>/`. Why it is built this way: [DESIGN.md](DESIGN.md).
+The single door for running code in MPLab. It serves `POST /api/execute` ([API_SPEC.md](../API_SPEC.md)) and `GET /api/languages`, and hands each request to the module in `languages/<language>/`. Why it is built this way: [DESIGN.md](DESIGN.md). VM deployment runbook: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Build and run
 
