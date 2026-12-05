@@ -111,7 +111,7 @@ For Windows installations, the following command may be used:
 py -3.13 --version
 ```
 
-The complete installation procedure, actual interpreter version, screenshots and verification evidence will be documented in:
+The completed installation procedure, verified interpreter version, screenshots and verification evidence are documented in:
 
 `docs/installation.md`
 
