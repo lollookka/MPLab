@@ -234,6 +234,18 @@ class DockerUnitTests(unittest.TestCase):
             r = executor.execute({"language": "cpp", "source_code": HELLO_SOURCE})
         self.assertEqual(r["status"], "internal_error")
 
+        with patch(
+            "executor.subprocess.Popen",
+            return_value=_fake_proc(
+                1,
+                b"The command 'docker' could not be found in this WSL 2 distro.\n",
+                b"",
+            ),
+        ):
+            r = executor.execute({"language": "cpp", "source_code": HELLO_SOURCE})
+        self.assertEqual(r["status"], "internal_error")
+        self.assertIn("WSL 2", r["stderr"])
+
 
 @unittest.skipIf(DOCKER_SKIP, DOCKER_SKIP or "")
 class DockerEndToEndTests(unittest.TestCase):
