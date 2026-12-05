@@ -28,7 +28,11 @@ set -o pipefail
 bash languages/python/tests/verify_cpython.sh | tee task-b-verification.txt
 ```
 
-The script runs fixed commands in disposable containers with a read-only root, a writable 16 MiB temporary filesystem, network mode `none`, an unprivileged UID, zero added swap, and limits on CPU, memory and processes. It records stdout, stderr and process exit status. When invoking Windows Docker from WSL directly, set `DOCKER_BIN` to the full Linux path to `docker.exe` before running the script.
+The script runs fixed commands in disposable containers with a read-only root, a writable 16 MiB temporary filesystem, network mode `none`, an unprivileged UID, zero added swap, and limits on CPU, memory and processes. It records stdout, stderr and process exit status.
+
+The timeout check verifies that GNU `timeout` stops a process after the configured five-second period. Full MPLab timeout classification and JSON response handling will be verified as part of Task C.
+
+When invoking Windows Docker from WSL directly, set `DOCKER_BIN` to the full Linux path to `docker.exe` before running the script.
 
 | Check | Verified result |
 | --- | --- |
@@ -46,4 +50,4 @@ The script runs fixed commands in disposable containers with a read-only root, a
 
 Group 10 and faculty IT need to confirm the Linux host, CPython version and allowed isolation runtime. If Docker is approved, use the runner account and cgroup configuration approved for the VM. With rootless Docker, resource enforcement requires cgroup v2 and systemd delegation. Repeat the smoke checks under the runner account and record the actual host and image version. [Docker rootless resource requirements](https://docs.docker.com/engine/security/rootless/tips/#limiting-resources)
 
-Task C will connect this runtime to the [MPLab module contract](../../../API_SPEC.md#7-module-contract). The controller calls `languages/python/execute` and expects one JSON result on stdout. The contract allows 10 seconds for syntax checking, 5 seconds for execution, a 256 MB memory budget, 64 KB of output, and a 30-second total response deadline. Network access is blocked. The smoke checks use Docker’s `256m` setting, which is 256 MiB. The recorded exit codes describe direct interpreter and timeout-tool behavior. The launcher will translate those outcomes into MPLab statuses and enforce the output and controller response limits.
+Task C will connect this runtime to the [MPLab module contract](../../../API_SPEC.md#7-module-contract). The controller calls `languages/python/execute` and expects one JSON result on stdout. The contract allows 10 seconds for syntax checking, 5 seconds for execution, a 256 MB memory budget, 64 KB of output, and a 30-second total response deadline. Network access is blocked. The smoke checks use Docker’s `256m` setting, which represents 256 MiB (268,435,456 bytes). This is the container memory limit used for local verification. The recorded exit codes describe direct interpreter and timeout-tool behavior, not the final MPLab API response statuses. Task C will implement the translation of execution outcomes into MPLab statuses and enforce the output and controller response limits.
