@@ -1,0 +1,42 @@
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  14.34kB
+
+Step 1/4 : FROM haskell:9.6.7-slim-bullseye
+9.6.7-slim-bullseye: Pulling from library/haskell
+2b8045fd2f6c: Pulling fs layer
+b011b34c40e5: Pulling fs layer
+360e24cc83ec: Pulling fs layer
+104799d4ff5b: Pulling fs layer
+98b170234886: Pulling fs layer
+a5d12904c62a: Download complete
+633e2e8058e9: Download complete
+98b170234886: Download complete
+104799d4ff5b: Download complete
+104799d4ff5b: Pull complete
+360e24cc83ec: Download complete
+b011b34c40e5: Download complete
+b011b34c40e5: Pull complete
+360e24cc83ec: Pull complete
+98b170234886: Pull complete
+2b8045fd2f6c: Download complete
+2b8045fd2f6c: Pull complete
+Digest: sha256:3abe1175a5466fe760ed90937b32b42be340281b6707dace6d5addea2148d05e
+Status: Downloaded newer image for haskell:9.6.7-slim-bullseye
+ ---> 3abe1175a546
+Step 2/4 : USER 65534:65534
+ ---> Running in af53c1a9b629
+ ---> Removed intermediate container af53c1a9b629
+ ---> 9d6aadceceeb
+Step 3/4 : WORKDIR /tmp
+ ---> Running in d7cddc58bdcc
+ ---> Removed intermediate container d7cddc58bdcc
+ ---> a28c697274bc
+Step 4/4 : CMD ["ghci", "-ignore-dot-ghci"]
+ ---> Running in 63d373681b98
+ ---> Removed intermediate container 63d373681b98
+ ---> ee5efe7c9388
+Successfully built ee5efe7c9388
+Successfully tagged mplab-haskell-toolchain:9.6.7
