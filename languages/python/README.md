@@ -325,7 +325,7 @@ Responsibilities include:
 
 The final deployment configuration must be documented separately from preliminary Windows development.
 
-**Documentation:** `docs/installation.md`
+**Status:** Completed for local development. CPython 3.13.18 was verified using Docker, with installation and execution evidence recorded. Faculty VM deployment remains pending confirmation from Group 10 and faculty IT.
 
 ## 11. Task C — Python Execution and Error Handling
 
