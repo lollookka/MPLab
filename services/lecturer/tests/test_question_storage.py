@@ -1,0 +1,400 @@
+"""Tests for Lecturer Question Management.
+
+Phase 1: storage layer (question_storage.py), covering the storage-related
+cases in README Section 10. Validation tests (Section 10.1 "invalid data",
+"unsupported language", ...) are added with question_validation.py in Phase 2.
+
+Run from the repository root:  python -m pytest services/lecturer/tests
+"""
+
+import sqlite3
+
+import pytest
+
+from services.lecturer import question_storage as qs
+from services.lecturer.question_storage import (
+    NotFoundError,
+    QuestionNotFoundError,
+    QuestionStorage,
+    StorageError,
+    TestCaseNotFoundError,
+)
+
+UNKNOWN_ID = 9999
+
+
+def make_question(storage, test_cases=None, **overrides):
+    fields = {
+        "title": "Add Two Numbers",
+        "description": "Read two numbers and print their sum.",
+        "language": "python",
+    }
+    fields.update(overrides)
+    return storage.create_question(test_cases=test_cases, **fields)
+
+
+def tc(sort_order, stdin="1 2\n", expected_stdout="3\n", is_hidden=False):
+    return {
+        "stdin": stdin,
+        "expected_stdout": expected_stdout,
+        "is_hidden": is_hidden,
+        "sort_order": sort_order,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Initialisation and configuration
+# ---------------------------------------------------------------------------
+class TestInitialisation:
+    def test_creates_tables(self, tmp_path):
+        path = tmp_path / "init.db"
+        QuestionStorage(str(path))
+        with sqlite3.connect(path) as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert {"Questions", "Test_Cases"} <= tables
+
+    def test_init_is_idempotent_and_keeps_data(self, tmp_path):
+        path = str(tmp_path / "init.db")
+        first = QuestionStorage(path)
+        q = make_question(first)
+        second = QuestionStorage(path)  # re-runs init_db on the same file
+        assert second.get_question(q["id"])["title"] == "Add Two Numbers"
+
+    def test_foreign_keys_enabled(self, storage):
+        with storage._transaction() as conn:
+            assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+    def test_db_path_from_env_var(self, tmp_path, monkeypatch):
+        path = tmp_path / "from_env.db"
+        monkeypatch.setenv(qs.DB_PATH_ENV_VAR, str(path))
+        storage = QuestionStorage()
+        assert storage.db_path == str(path)
+        assert path.exists()
+
+    def test_explicit_path_beats_env_var(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(qs.DB_PATH_ENV_VAR, str(tmp_path / "env.db"))
+        storage = QuestionStorage(str(tmp_path / "explicit.db"))
+        assert storage.db_path == str(tmp_path / "explicit.db")
+
+    def test_in_memory_database(self):
+        storage = QuestionStorage(":memory:")
+        q = make_question(storage, test_cases=[tc(1)])
+        assert storage.get_question(q["id"], include_test_cases=True)["test_cases"]
+        storage.close()
+
+
+# ---------------------------------------------------------------------------
+# Questions
+# ---------------------------------------------------------------------------
+class TestQuestions:
+    def test_create_question(self, storage):
+        q = make_question(storage)
+        assert isinstance(q["id"], int)
+        assert q["title"] == "Add Two Numbers"
+        assert q["description"] == "Read two numbers and print their sum."
+        assert q["language"] == "python"
+        assert q["created_at"] and q["updated_at"]
+        assert q["test_cases"] == []
+
+    def test_create_question_with_test_cases(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        assert len(q["test_cases"]) == 2
+        assert all(t["question_id"] == q["id"] for t in q["test_cases"])
+        assert [t["is_hidden"] for t in q["test_cases"]] == [False, True]
+
+    def test_create_question_is_atomic(self, storage):
+        bad = {"stdin": "", "expected_stdout": None, "is_hidden": False, "sort_order": 2}
+        with pytest.raises(StorageError):
+            make_question(storage, test_cases=[tc(1), bad])
+        assert storage.list_questions() == []
+        with storage._transaction() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM Test_Cases").fetchone()[0] == 0
+
+    def test_ids_are_unique(self, storage):
+        ids = {make_question(storage, title=f"Q{i}")["id"] for i in range(3)}
+        assert len(ids) == 3
+
+    def test_get_question(self, storage):
+        created = make_question(storage)
+        fetched = storage.get_question(created["id"])
+        assert fetched["id"] == created["id"]
+        assert fetched["title"] == created["title"]
+        assert "test_cases" not in fetched
+
+    def test_get_question_with_test_cases(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        full = storage.get_question(q["id"], include_test_cases=True)
+        assert len(full["test_cases"]) == 2
+        visible = storage.get_question(q["id"], include_test_cases=True, include_hidden=False)
+        assert [t["is_hidden"] for t in visible["test_cases"]] == [False]
+
+    def test_list_questions(self, storage):
+        assert storage.list_questions() == []
+        a = make_question(storage, title="A")
+        b = make_question(storage, title="B", language="c")
+        listed = storage.list_questions()
+        assert [q["id"] for q in listed] == [a["id"], b["id"]]
+        assert [q["language"] for q in listed] == ["python", "c"]
+
+    def test_update_question(self, storage):
+        q = make_question(storage)
+        updated = storage.update_question(
+            q["id"], title="New title", description="New desc", language="cpp"
+        )
+        assert updated["id"] == q["id"]
+        assert (updated["title"], updated["description"], updated["language"]) == (
+            "New title", "New desc", "cpp",
+        )
+        assert updated["created_at"] == q["created_at"]
+        assert storage.get_question(q["id"])["title"] == "New title"
+
+    def test_partial_update_keeps_other_fields(self, storage):
+        q = make_question(storage)
+        updated = storage.update_question(q["id"], title="Only title")
+        assert updated["title"] == "Only title"
+        assert updated["description"] == q["description"]
+        assert updated["language"] == q["language"]
+
+    def test_update_refreshes_updated_at(self, storage, monkeypatch):
+        monkeypatch.setattr(qs, "_now", lambda: "2026-01-01T00:00:00+00:00")
+        q = make_question(storage)
+        monkeypatch.setattr(qs, "_now", lambda: "2026-02-02T00:00:00+00:00")
+        updated = storage.update_question(q["id"], title="X")
+        assert updated["created_at"] == "2026-01-01T00:00:00+00:00"
+        assert updated["updated_at"] == "2026-02-02T00:00:00+00:00"
+
+    def test_update_does_not_drop_test_cases(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        before = storage.list_test_cases(q["id"])
+        storage.update_question(q["id"], title="Renamed", language="java")
+        assert storage.list_test_cases(q["id"]) == before
+
+    def test_delete_question(self, storage):
+        q = make_question(storage)
+        storage.delete_question(q["id"])
+        with pytest.raises(QuestionNotFoundError):
+            storage.get_question(q["id"])
+        assert storage.list_questions() == []
+
+    def test_delete_question_cascades_test_cases(self, storage):
+        # Current (provisional) policy: CASCADE. Update this test if the
+        # team picks a different deletion policy.
+        q = make_question(storage, test_cases=[tc(1), tc(2)])
+        tc_ids = [t["id"] for t in q["test_cases"]]
+        storage.delete_question(q["id"])
+        for tc_id in tc_ids:
+            with pytest.raises(TestCaseNotFoundError):
+                storage.get_test_case(tc_id)
+
+    def test_delete_question_leaves_other_questions(self, storage):
+        keep = make_question(storage, title="Keep", test_cases=[tc(1)])
+        drop = make_question(storage, title="Drop", test_cases=[tc(1)])
+        storage.delete_question(drop["id"])
+        assert [q["id"] for q in storage.list_questions()] == [keep["id"]]
+        assert len(storage.list_test_cases(keep["id"])) == 1
+
+    def test_ids_not_reused_after_delete(self, storage):
+        first = make_question(storage)
+        storage.delete_question(first["id"])
+        second = make_question(storage)
+        assert second["id"] > first["id"]
+
+
+# ---------------------------------------------------------------------------
+# Test cases
+# ---------------------------------------------------------------------------
+class TestTestCases:
+    def test_add_test_case(self, storage):
+        q = make_question(storage)
+        t = storage.add_test_case(q["id"], "5 10\n", "15\n", True, 1)
+        assert t == {
+            "id": t["id"],
+            "question_id": q["id"],
+            "stdin": "5 10\n",
+            "expected_stdout": "15\n",
+            "is_hidden": True,
+            "sort_order": 1,
+        }
+
+    def test_get_test_case(self, storage):
+        q = make_question(storage)
+        t = storage.add_test_case(q["id"], "", "hi\n", False, 1)
+        assert storage.get_test_case(t["id"]) == t
+
+    def test_list_test_cases_ordered_by_sort_order(self, storage):
+        q = make_question(storage)
+        for order in (3, 1, 2):
+            storage.add_test_case(q["id"], f"in{order}", f"out{order}", False, order)
+        listed = storage.list_test_cases(q["id"])
+        assert [t["sort_order"] for t in listed] == [1, 2, 3]
+        assert [t["stdin"] for t in listed] == ["in1", "in2", "in3"]
+
+    def test_equal_sort_order_falls_back_to_id(self, storage):
+        q = make_question(storage)
+        a = storage.add_test_case(q["id"], "a", "a", False, 1)
+        b = storage.add_test_case(q["id"], "b", "b", False, 1)
+        assert [t["id"] for t in storage.list_test_cases(q["id"])] == [a["id"], b["id"]]
+
+    def test_list_test_cases_only_for_that_question(self, storage):
+        q1 = make_question(storage, test_cases=[tc(1)])
+        q2 = make_question(storage, test_cases=[tc(1), tc(2)])
+        assert len(storage.list_test_cases(q1["id"])) == 1
+        assert len(storage.list_test_cases(q2["id"])) == 2
+
+    def test_list_test_cases_empty(self, storage):
+        q = make_question(storage)
+        assert storage.list_test_cases(q["id"]) == []
+
+    def test_list_visible_test_cases_only(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True), tc(3)])
+        visible = storage.list_test_cases(q["id"], include_hidden=False)
+        assert [t["sort_order"] for t in visible] == [1, 3]
+
+    def test_hidden_status_is_preserved(self, storage):
+        q = make_question(storage)
+        t = storage.add_test_case(q["id"], "x", "y", True, 1)
+        assert storage.get_test_case(t["id"])["is_hidden"] is True
+
+    def test_update_test_case(self, storage):
+        q = make_question(storage, test_cases=[tc(1)])
+        t = q["test_cases"][0]
+        updated = storage.update_test_case(
+            t["id"], stdin="9 9\n", expected_stdout="18\n", is_hidden=True, sort_order=5
+        )
+        assert updated == {
+            "id": t["id"],
+            "question_id": q["id"],
+            "stdin": "9 9\n",
+            "expected_stdout": "18\n",
+            "is_hidden": True,
+            "sort_order": 5,
+        }
+        assert storage.get_test_case(t["id"]) == updated
+
+    def test_partial_update_and_empty_string(self, storage):
+        q = make_question(storage, test_cases=[tc(1, stdin="abc")])
+        t = q["test_cases"][0]
+        updated = storage.update_test_case(t["id"], stdin="")
+        assert updated["stdin"] == ""
+        assert updated["expected_stdout"] == t["expected_stdout"]
+        assert updated["sort_order"] == 1
+
+    def test_update_test_case_can_unhide(self, storage):
+        q = make_question(storage, test_cases=[tc(1, is_hidden=True)])
+        updated = storage.update_test_case(q["test_cases"][0]["id"], is_hidden=False)
+        assert updated["is_hidden"] is False
+
+    def test_update_test_case_reorders(self, storage):
+        q = make_question(storage, test_cases=[tc(1, stdin="first"), tc(2, stdin="second")])
+        storage.update_test_case(q["test_cases"][0]["id"], sort_order=3)
+        assert [t["stdin"] for t in storage.list_test_cases(q["id"])] == ["second", "first"]
+
+    def test_delete_test_case(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2)])
+        first, second = q["test_cases"]
+        storage.delete_test_case(first["id"])
+        assert storage.list_test_cases(q["id"]) == [second]
+        assert storage.get_question(q["id"])["id"] == q["id"]  # question untouched
+
+
+# ---------------------------------------------------------------------------
+# Unknown IDs
+# ---------------------------------------------------------------------------
+class TestUnknownIds:
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda s: s.get_question(UNKNOWN_ID),
+            lambda s: s.update_question(UNKNOWN_ID, title="x"),
+            lambda s: s.update_question(UNKNOWN_ID),
+            lambda s: s.delete_question(UNKNOWN_ID),
+            lambda s: s.add_test_case(UNKNOWN_ID, "", "", False, 1),
+            lambda s: s.list_test_cases(UNKNOWN_ID),
+        ],
+        ids=["get", "update", "update-no-fields", "delete", "add_test_case", "list_test_cases"],
+    )
+    def test_unknown_question(self, storage, call):
+        with pytest.raises(QuestionNotFoundError) as info:
+            call(storage)
+        assert info.value.question_id == UNKNOWN_ID
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda s: s.get_test_case(UNKNOWN_ID),
+            lambda s: s.update_test_case(UNKNOWN_ID, stdin="x"),
+            lambda s: s.update_test_case(UNKNOWN_ID),
+            lambda s: s.delete_test_case(UNKNOWN_ID),
+        ],
+        ids=["get", "update", "update-no-fields", "delete"],
+    )
+    def test_unknown_test_case(self, storage, call):
+        with pytest.raises(TestCaseNotFoundError) as info:
+            call(storage)
+        assert info.value.test_case_id == UNKNOWN_ID
+
+    def test_not_found_errors_share_base_classes(self):
+        assert issubclass(QuestionNotFoundError, NotFoundError)
+        assert issubclass(TestCaseNotFoundError, NotFoundError)
+        assert issubclass(NotFoundError, StorageError)
+
+    def test_failed_add_leaves_no_orphan(self, storage):
+        with pytest.raises(QuestionNotFoundError):
+            storage.add_test_case(UNKNOWN_ID, "", "", False, 1)
+        with storage._transaction() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM Test_Cases").fetchone()[0] == 0
+
+
+# ---------------------------------------------------------------------------
+# Database errors and referential integrity
+# ---------------------------------------------------------------------------
+class TestDatabaseErrors:
+    def test_unopenable_path_raises_storage_error(self, tmp_path):
+        with pytest.raises(StorageError) as info:
+            QuestionStorage(str(tmp_path / "no_such_dir" / "q.db"))
+        assert isinstance(info.value.__cause__, sqlite3.Error)
+
+    def test_corrupt_file_raises_storage_error(self, tmp_path):
+        path = tmp_path / "corrupt.db"
+        path.write_bytes(b"this is not an sqlite database" * 100)
+        with pytest.raises(StorageError):
+            QuestionStorage(str(path))
+
+    def test_missing_required_question_field(self, storage):
+        with pytest.raises(StorageError):
+            storage.create_question(title=None, description="d", language="python")
+        assert storage.list_questions() == []
+
+    def test_missing_required_test_case_field(self, storage):
+        q = make_question(storage)
+        with pytest.raises(StorageError):
+            storage.add_test_case(q["id"], "in", None, False, 1)
+        with pytest.raises(StorageError):
+            storage.create_question("t", "d", "python", test_cases=[{"stdin": "x"}])
+
+    def test_foreign_key_enforced_at_db_level(self, storage):
+        # Even bypassing add_test_case's existence check, SQLite rejects
+        # a test case pointing at a non-existent question.
+        with pytest.raises(StorageError) as info:
+            with storage._transaction() as conn:
+                conn.execute(
+                    "INSERT INTO Test_Cases (question_id, stdin, expected_stdout, is_hidden, sort_order) "
+                    "VALUES (?, '', '', 0, 1)",
+                    (UNKNOWN_ID,),
+                )
+        assert isinstance(info.value.__cause__, sqlite3.IntegrityError)
+
+    def test_error_rolls_back_transaction(self, storage):
+        q = make_question(storage)
+        with pytest.raises(StorageError):
+            with storage._transaction() as conn:
+                conn.execute("UPDATE Questions SET title = 'changed' WHERE id = ?", (q["id"],))
+                conn.execute("INSERT INTO Questions (title) VALUES (NULL)")
+        assert storage.get_question(q["id"])["title"] == "Add Two Numbers"
+
+    def test_storage_error_after_table_dropped(self, storage):
+        q = make_question(storage)
+        with storage._transaction() as conn:
+            conn.execute("DROP TABLE Test_Cases")
+        with pytest.raises(StorageError):
+            storage.list_test_cases(q["id"])

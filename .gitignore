@@ -1,0 +1,4 @@
+# Local SQLite database files (see question_storage.DEFAULT_DB_PATH)
+*.db
+__pycache__/
+.pytest_cache/
