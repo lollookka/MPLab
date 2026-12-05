@@ -15,6 +15,12 @@ cargo build --release --locked
 cd .. && controller/target/release/mplab-controller   # run from the repo root
 ```
 
+Run live controller + module integration checks (auto-starts the controller if `--url` is omitted):
+
+```bash
+python3 controller/tests/integration_check.py
+```
+
 It listens on `127.0.0.1` only and logs one JSON line per request to stderr.
 
 | Variable | Default | Meaning |
