@@ -14,6 +14,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -95,7 +96,7 @@ SNIPPETS = {
         "stdin": 'main = getLine >>= putStr',
         "compile_error": "main = (",
         "runtime_error": 'main = error "boom"',
-        "timeout": "main = let loop = loop in loop",
+        "timeout": "main = let go n = n `seq` go (n + 1 :: Int) in print (go 0)",
         "output_cap": 'main = putStr (replicate 72000 \'a\')',
     },
     "prolog": {
@@ -132,9 +133,12 @@ def http_call(url, method="GET", body=None, headers=None, timeout_s=65):
             code = resp.status
             hdrs = {k.lower(): v for k, v in resp.headers.items()}
     except urllib.error.HTTPError as err:
-        raw = err.read()
-        code = err.code
-        hdrs = {k.lower(): v for k, v in err.headers.items()}
+        with err:
+            raw = err.read()
+            code = err.code
+            hdrs = {k.lower(): v for k, v in err.headers.items()}
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return 0, {}, {"_transport_error": str(exc)}
     try:
         parsed = json.loads(raw.decode("utf-8")) if raw else None
     except Exception:
@@ -186,33 +190,43 @@ def find_or_build_controller(root):
     return root / "controller/target/debug/mplab-controller"
 
 
+def stop_process(proc):
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
 def start_controller(root):
     bin_path = find_or_build_controller(root)
     port = free_port()
     env = os.environ.copy()
     env["MPLAB_ROOT"] = str(root)
     env["MPLAB_PORT"] = str(port)
-    proc = subprocess.Popen(
-        [str(bin_path)],
-        cwd=str(root),
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-    base = f"http://127.0.0.1:{port}"
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-            raise RuntimeError(f"controller exited early ({proc.returncode}): {err}")
-        try:
+    # Use a temp file instead of a pipe so controller request logs cannot fill a 64 KB pipe buffer.
+    with tempfile.TemporaryFile() as stderr_file:
+        proc = subprocess.Popen(
+            [str(bin_path)],
+            cwd=str(root),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_file,
+        )
+        base = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                stderr_file.seek(0)
+                err = stderr_file.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"controller exited early ({proc.returncode}): {err}")
             code, _, _ = http_call(f"{base}/api/languages", timeout_s=1)
             if code == 200:
                 return proc, base
-        except Exception:
             time.sleep(0.1)
-    proc.terminate()
-    raise RuntimeError("controller did not become ready within 10s")
+        stop_process(proc)
+        raise RuntimeError("controller did not become ready within 10s")
 
 
 def run_checks(base, selected_langs, concurrency, skip_slow):
@@ -226,13 +240,17 @@ def run_checks(base, selected_langs, concurrency, skip_slow):
     if code != 200 or not isinstance(langs, list):
         record("GET /api/languages", "FAIL", f"http={code}, body={langs!r}")
         return results
-    values = [item.get("value") for item in langs]
-    if values != EXPECTED_ORDER:
-        record("GET /api/languages", "FAIL", f"order mismatch: {values}")
+    valid_items = all(
+        isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("available"), bool)
+        for item in langs
+    )
+    values = [item.get("value") for item in langs] if valid_items else []
+    if not valid_items or values != EXPECTED_ORDER:
+        record("GET /api/languages", "FAIL", f"invalid shape or order: {langs!r}")
     elif hdrs.get("access-control-allow-origin") != "*":
         record("GET /api/languages", "FAIL", f"missing CORS header: {hdrs}")
     else:
-        avail = [item["value"] for item in langs if item.get("available")]
+        avail = [item["value"] for item in langs if item["available"]]
         record("GET /api/languages", "PASS", f"10 languages in spec order; available={avail}")
 
     # 2. Frontend compatibility (Task 4.4)
@@ -353,12 +371,7 @@ def main():
         results = run_checks(base, args.lang, args.concurrency, args.skip_slow)
     finally:
         if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+            stop_process(proc)
 
     passed = sum(1 for r in results if r["status"] == "PASS")
     skipped = sum(1 for r in results if r["status"] == "SKIP")

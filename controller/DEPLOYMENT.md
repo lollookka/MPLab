@@ -50,7 +50,7 @@ KillMode=control-group
 WantedBy=multi-user.target
 ```
 
-Keep `KillMode=control-group` so stopping the service stops any running module process groups. Enable and start:
+Keep `KillMode=control-group` so stopping the service stops any running module process groups. If using rootless Docker for `mplab`, enable lingering (`sudo loginctl enable-linger mplab`), drop `docker.service` from `After=`, and add `Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`. Enable and start:
 
 ```bash
 sudo systemctl daemon-reload
