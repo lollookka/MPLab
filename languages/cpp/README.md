@@ -110,6 +110,17 @@ requirements). For Group 10 deployment: standard Docker works directly with
 service user; if Faculty IT uses rootless Docker, note that container UID 0 maps
 to the host service user while non-zero UIDs map into subordinate UIDs.
 
+### VM deployment checklist
+
+Run from the repository root once Docker is available on the VM (see [controller/DEPLOYMENT.md](../../controller/DEPLOYMENT.md) for the full controller + nginx setup):
+
+```bash
+docker pull gcc:13
+printf '%s' '{"language":"cpp","source_code":"#include <iostream>\nint main(){std::cout<<\"ok\";}","stdin":""}' | languages/cpp/execute
+python3 -m unittest discover -s languages/cpp/tests -v
+docker ps -a --filter "name=^mplab-cpp-"   # inspect or clean up stray containers if needed
+```
+
 ## Execution limits
 
 Per [API_SPEC.md](../../API_SPEC.md) (Section 4), identical for every language:
