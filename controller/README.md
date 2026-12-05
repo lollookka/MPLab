@@ -39,23 +39,15 @@ curl -s localhost:8000/api/languages
 - Set your HTTP client timeout to at least 65 s.
 - CORS is open (`Access-Control-Allow-Origin: *`) for frontend development on another port.
 
+## Local frontend integration
+
+Run `controller/target/release/mplab-controller` from the repo root on port `8000`, serve `frontend/` with any static server, and open it with `?api=http://127.0.0.1:8000/api` (CORS is open for local development; see [frontend/README.md](../frontend/README.md)).
+
 ## Connecting a language module
 
-Add an executable file `languages/<language>/execute` to your module. Nothing in `controller/` changes; your module is live once it's merged and the VM does `git pull`. The contract (full version in DESIGN.md §5.4):
+Add an executable file `languages/<language>/execute` following the authoritative module contract in [API_SPEC.md](../API_SPEC.md#7-module-contract). Nothing in `controller/` changes; your module is live once merged and pulled on the host.
 
-1. **Entry point:** `languages/<language>/execute`, committed executable: `git add --chmod=+x languages/<language>/execute`. Usually a two-line launcher:
-   ```sh
-   #!/bin/sh
-   exec ruby "$(dirname "$0")/executor.rb"
-   ```
-2. **Input:** one JSON object on stdin, then EOF: `{"language", "source_code", "stdin"}`, all three always strings. The working directory is the repo root.
-3. **Output:** one API_SPEC §2/§3 JSON object on stdout, exit code 0. Nothing else on stdout. It's passed to the caller byte for byte.
-4. **Your own stderr** is logged, never shown to users. The submitted program's stderr goes in the response's `stderr` field.
-5. **Limits:** enforce every API_SPEC §4 limit in your sandbox, and answer within 30 s total, or the controller kills your whole process group.
-6. **Concurrency and clean-up:** many copies run at once, so use unique temp files, and name containers `mplab-…`. Leave nothing behind.
-7. **Host requirements:** list what the VM needs (interpreter, Docker image and its build command) in your module README.
-
-Check it before opening your PR:
+Check your module before opening a PR:
 
 ```bash
 printf '%s' '{"language":"ruby","source_code":"puts 1","stdin":""}' | languages/ruby/execute
