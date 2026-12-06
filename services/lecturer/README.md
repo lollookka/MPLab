@@ -27,7 +27,7 @@ The lecturer service integrates with:
 - **Group 5:** Automated assessment and test-case execution.
 - **Group 6:** Student submissions and results management.
 
-**Current Status:** Repository structure and initial documentation have been created. Group 5 has provided its proposed question and test-case requirements. Backend implementation and testing remain to be completed.
+**Current Status:** Group 5 has confirmed the core question and test-case data requirements. Phase 1 (SQLite storage) has been implemented, including question and test-case CRUD operations, database constraints, error handling and a dedicated storage test suite. Final verification is pending execution of the automated tests and confirmation of the question-deletion policy with Group 6. Phase 2 (input validation) and the question service/query layers remain in progress.
 
 ## 2. Group Members and Responsibilities
 
@@ -119,12 +119,15 @@ The lecturer question management component is developed in the `group4/lecturer-
 ```text
 services/lecturer/
 ├── README.md
+├── INTERFACE.md
 ├── question_service.py
 ├── question_queries.py
 ├── question_validation.py
 ├── question_storage.py
 └── tests/
-    └── test_lecturer_questions.py
+    ├── conftest.py
+    ├── test_lecturer_questions.py
+    └── test_question_storage.py
 ```
 
 ### 5.1 File Responsibilities
@@ -132,13 +135,16 @@ services/lecturer/
 | File | Purpose | Assigned Member |
 |---|---|---|
 | `README.md` | Component documentation | Shaif |
+| `INTERFACE.md` | Storage-layer interface contract | Liang |
 | `question_service.py` | Question creation, editing and service coordination | Keertti |
 | `question_queries.py` | Question retrieval, listing and deletion | Sanchay |
 | `question_validation.py` | Question and test-case validation | Liang |
 | `question_storage.py` | SQLite database operations | Liang |
-| `tests/test_lecturer_questions.py` | Component testing and quality assurance | Liang, with integration coordination by Shaif |
+| `tests/conftest.py` | Shared pytest fixtures for isolated database testing | Liang |
+| `tests/test_question_storage.py` | Automated tests for SQLite storage operations | Liang |
+| `tests/test_lecturer_questions.py` | Broader lecturer-service tests and integration testing | Liang, with coordination by Shaif |
 
-Some files may currently contain placeholder content. Their presence does not indicate completed implementation.
+**Implementation Progress:** `question_storage.py`, `INTERFACE.md`, `conftest.py` and `test_question_storage.py` have been added for Phase 1. The question service, query and validation modules, and broader lecturer-service tests remain to be implemented in their respective phases.
 
 ## 6. System Architecture and Workflow
 
@@ -295,8 +301,8 @@ The following endpoints form the proposed integration contract based on Group 4'
 | GET | `/api/questions` | Retrieve a list of questions | Group 3 |
 | GET | `/api/questions/{id}` | Retrieve student-facing question details | Group 3 |
 | POST | `/api/questions` | Create a question | Group 3 |
-| PUT | `/api/questions/{id}` | Update an existing question | Group 3 |
-| DELETE | `/api/questions/{id}` | Delete an existing question | Group 3 |
+| PUT | `/api/questions/{id}` | Update a question | Group 3 |
+| DELETE | `/api/questions/{id}` | Delete a question | Group 3 |
 | GET | `/api/questions/{id}/grading` | Retrieve complete grading information, including hidden test cases | Group 5 |
 
 ### 8.1 Create Question
@@ -635,7 +641,11 @@ Group 5's proposed comparison procedure must be reflected in the integration tes
 
 Testing evidence and results must be documented after implementation.
 
-**Testing Status:** Pending implementation and verification.
+**Phase 1 Storage Tests:** A dedicated test suite has been implemented in `tests/test_question_storage.py`. It covers database initialisation, question and test-case operations, hidden-test filtering, ordering, unknown IDs, database errors, foreign-key enforcement and transaction rollback.
+
+The test suite still needs to be executed and its results recorded.
+
+**Overall Lecturer-Service Testing:** Pending implementation of the validation, service and query layers, followed by unit and integration verification.
 
 ## 11. GitHub Development and Integration
 
@@ -674,49 +684,57 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 
 ## 12. Development Status
 
-**Current Phase:** API Coordination and Initial Backend Implementation Preparation
+**Current Phase:** Phase 1 — SQLite Storage (Implementation Completed; Final Verification Pending)
 
 | Component | Status |
 |---|---|
 | Group member responsibilities | Defined |
 | Lecturer development branch | Created |
-| Initial folder structure | Created |
-| Component README | Updated with Group 5 requirements |
-| Question data structure | Confirmed with Group 5; Group 3/G6 coordination pending |
-| Test-case data structure | Confirmed with Group 5 |
-| SQLite database schema | Defined for implementation |
-| Question creation and editing | Implementation pending |
-| Question retrieval and listing | Implementation pending |
-| Question deletion | Implementation pending |
-| Question validation | Implementation pending |
-| SQLite storage | Implementation pending |
-| Student-facing question endpoint | Proposed; frontend response confirmation pending |
-| Grading endpoint | Proposed based on Group 5 requirements |
-| Output comparison rules | Proposed by Group 5; final documentation pending |
-| Automated testing | Pending implementation |
+| Question and test-case data structure | Confirmed with Group 5 |
+| SQLite schema and tables | Implemented |
+| Database initialisation and configuration | Implemented |
+| Question storage CRUD operations | Implemented |
+| Test-case storage CRUD operations | Implemented |
+| Foreign-key enforcement and transaction rollback | Implemented |
+| Storage error handling | Implemented |
+| Hidden test-case filtering and ordering | Implemented |
+| Storage interface documentation (`INTERFACE.md`) | Added |
+| Storage test fixture (`conftest.py`) | Added |
+| Automated storage tests (`test_question_storage.py`) | Implemented; execution pending |
+| Question deletion policy | Provisional `CASCADE`; Group 6 confirmation pending |
+| Question validation (Phase 2) | Not yet implemented |
+| Question service (`question_service.py`) | Not yet implemented |
+| Question queries (`question_queries.py`) | Not yet implemented |
+| Student-facing question endpoint | Contract and implementation pending |
+| Grading endpoint | Contract and implementation pending |
 | Frontend integration | Pending |
 | Assessment integration | Pending |
 | Submission integration | Pending |
-| Group 5 partner review | Required before merging |
+| Group 5 partner review | Required before merging changes to `services/lecturer/` |
 
-This status table reflects the documented development position and does not claim that unfinished features have been implemented, deployed or successfully tested.
+**Phase 1 Completion Criteria:**
+
+1. Execute the automated storage test suite and confirm that all tests pass.
+2. Confirm the question-deletion policy with Group 6 because student submissions reference `question_id`.
+
+The storage implementation is in place, but Phase 1 should only be marked fully verified after these outstanding checks are completed.
+
+This status does not imply that the complete Lecturer Question Management service has been implemented, integrated or deployed.
 
 ## 13. Next Steps
 
 The following activities are planned to complete the Lecturer Question Management component.
 
-1. Confirm student-facing and lecturer-facing response requirements with Group 3.
-2. Confirm submission ID requirements with Group 6.
-3. Finalize the shared question and test-case API contract with Group 5.
-4. Implement SQLite storage and question validation.
-5. Implement question creation and editing.
-6. Implement question listing, retrieval and deletion.
-7. Implement the grading endpoint for Group 5.
-8. Develop and run automated tests.
-9. Integrate the lecturer interface with Group 3.
-10. Verify assessment compatibility with Group 5.
-11. Verify question ID compatibility with Group 6.
-12. Request the required Group 5 review before merging changes to `main`.
+1. Run `python -m pytest services/lecturer/tests -v` from the repository root and resolve any Phase 1 storage-test failures.
+2. Confirm the question-deletion policy with Group 6 because submissions reference `question_id`.
+3. Review `INTERFACE.md` with Keertti and Sanchay to ensure the storage methods support their service and query implementations.
+4. Implement Phase 2 question and test-case validation.
+5. Implement question creation and editing in `question_service.py`.
+6. Implement question listing, retrieval and deletion in `question_queries.py`.
+7. Finalize student-facing response requirements with Group 3 and the grading endpoint contract with Group 5.
+8. Implement and test the lecturer API/service integration.
+9. Verify assessment compatibility with Group 5 and question-ID compatibility with Group 6.
+10. Request the required Group 5 review before merging changes to `main`.
 
 ## 14. References
 
