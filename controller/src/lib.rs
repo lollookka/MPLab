@@ -216,10 +216,10 @@ async fn run_module(
             .spawn();
         match spawned {
             Ok(c) => break c,
-            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::ETXTBSY as i32) && attempts < 5 => {
-                // Concurrent test/deploy writes can momentarily overlap with fork()+execve().
+            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::ETXTBSY as i32) && attempts < 10 => {
+                // Parallel test threads creating scripts can leak a write fd across a concurrent fork()+execve().
+                tokio::time::sleep(Duration::from_millis(10 * (attempts as u64 + 1))).await;
                 attempts += 1;
-                tokio::time::sleep(Duration::from_millis(10)).await;
             }
             Err(e) => return (out, err, Err(format!("could not be started ({e})"))),
         }

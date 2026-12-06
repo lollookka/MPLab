@@ -7,8 +7,8 @@ Architecture rationale lives in [DESIGN.md](DESIGN.md) §7. Keep VM hostnames, I
 ## 1. Host Prerequisites
 
 - **OS:** POSIX Linux VM (Ubuntu/Debian recommended) with an unprivileged service user (e.g., `mplab`).
-- **Rust toolchain (user-level, no root needed):** install via `rustup` as the `mplab` user, or build a static binary elsewhere (`cargo build --release --locked --target x86_64-unknown-linux-musl`) and copy `controller/target/x86_64-unknown-linux-musl/release/mplab-controller` to the VM.
-- **Docker:** rootless Docker for the `mplab` user is preferred over adding `mplab` to the `docker` group (which is equivalent to root).
+- **Rust toolchain (user-level, no root needed):** install via `rustup` as the `mplab` user, or build a static binary elsewhere (`cargo build --release --locked --target x86_64-unknown-linux-musl`) and copy `controller/target/x86_64-unknown-linux-musl/release/mplab-controller` to `/srv/mplab/controller/target/release/mplab-controller` (matching `ExecStart` in Section 3).
+- **Docker:** standard (rootful) Docker is recommended for the current C++ module (`languages/cpp/executor.py` runs containers with `--user "$(id -u):$(id -g)"`). Under rootless Docker, non-zero container UIDs map to subordinate host UIDs that cannot read `mplab`'s `0700` `mkdtemp` folder; if Faculty IT requires rootless Docker, change the C++ executor to `--user 0:0` (where container root maps to `mplab`).
 - **Python 3 + C++ image:** Python 3 on `PATH` and:
   ```bash
   docker pull gcc:13
@@ -50,7 +50,7 @@ KillMode=control-group
 WantedBy=multi-user.target
 ```
 
-Keep `KillMode=control-group` so stopping the service stops any running module process groups. If using rootless Docker for `mplab`, enable lingering (`sudo loginctl enable-linger mplab`), drop `docker.service` from `After=`, and add `Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`. Enable and start:
+Keep `KillMode=control-group` so stopping the service stops any running module process groups. If running rootless Docker (only compatible once the C++ module uses `--user 0:0`), enable lingering (`sudo loginctl enable-linger mplab`), drop `docker.service` from `After=`, and add `Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`. Enable and start:
 
 ```bash
 sudo systemctl daemon-reload
@@ -89,12 +89,14 @@ Reload nginx (`sudo nginx -t && sudo systemctl reload nginx`). `proxy_read_timeo
 
 ## 5. Stray Container Sweep
 
-If a module times out or is killed, clean up any `mplab-*` containers older than 60 seconds every minute via cron or a systemd timer:
+If a module times out or is killed, clean up any `mplab-*` containers older than 60 seconds every minute via cron or a systemd timer (run as `mplab` with `DOCKER_HOST` set if using rootless Docker, not as `root`):
 
 ```bash
-docker ps -a --filter "name=^mplab-" --format '{{.ID}} {{.CreatedAt}}' \
-  | awk -v cutoff="$(date -d '60 seconds ago' '+%Y-%m-%d %H:%M:%S')" '$2" "$3 < cutoff {print $1}' \
-  | xargs -r docker rm -f
+cutoff=$(date -u +%s)
+for id in $(docker ps -aq --filter "name=^mplab-"); do
+  created=$(date -u -d "$(docker inspect -f '{{.Created}}' "$id")" +%s)
+  [ $((cutoff - created)) -gt 60 ] && docker rm -f "$id"
+done
 ```
 
 ## 6. Updates and Rollback
@@ -106,7 +108,7 @@ docker ps -a --filter "name=^mplab-" --format '{{.ID}} {{.CreatedAt}}' \
   cd /srv/mplab/controller && cargo build --release --locked
   sudo systemctl restart mplab-controller
   ```
-- **Rollback:** `git checkout <previous-commit>` (rebuild controller if `controller/` changed) and `sudo systemctl restart mplab-controller`.
+- **Rollback:** `git checkout main && git reset --hard <previous-commit>` (staying on `main` so the next `git pull --ff-only` works; rebuild the controller if `controller/` changed) and `sudo systemctl restart mplab-controller`.
 
 ## 7. Smoke Tests and Logs
 

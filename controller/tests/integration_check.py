@@ -179,10 +179,6 @@ def validate_spec_response(body):
 
 
 def find_or_build_controller(root):
-    for rel in ("controller/target/release/mplab-controller", "controller/target/debug/mplab-controller"):
-        p = root / rel
-        if p.is_file() and os.access(p, os.X_OK):
-            return p
     subprocess.run(
         ["cargo", "build", "--manifest-path", str(root / "controller" / "Cargo.toml")],
         check=True,
@@ -241,13 +237,17 @@ def run_checks(base, selected_langs, concurrency, skip_slow):
         record("GET /api/languages", "FAIL", f"http={code}, body={langs!r}")
         return results
     valid_items = all(
-        isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("available"), bool)
+        isinstance(item, dict)
+        and isinstance(item.get("value"), str)
+        and isinstance(item.get("name"), str)
+        and isinstance(item.get("available"), bool)
         for item in langs
     )
-    values = [item.get("value") for item in langs] if valid_items else []
+    values = [item["value"] for item in langs] if valid_items else []
     if not valid_items or values != EXPECTED_ORDER:
         record("GET /api/languages", "FAIL", f"invalid shape or order: {langs!r}")
-    elif hdrs.get("access-control-allow-origin") != "*":
+        return results
+    if hdrs.get("access-control-allow-origin") != "*":
         record("GET /api/languages", "FAIL", f"missing CORS header: {hdrs}")
     else:
         avail = [item["value"] for item in langs if item["available"]]
