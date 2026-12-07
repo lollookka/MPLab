@@ -27,10 +27,10 @@ MPLab is a web platform where users can write, run and test programs in ten prog
 
 1. Never push directly to `main`. Work on a branch named `group<number>/<short-description>`, for example `group1/c-executor`.
 2. Open a pull request (PR) to merge into `main`. Start the title with your group number and a colon, for example `G1: Add GCC compile step`.
-3. Changes only inside your own `languages/` folder can be approved by your own group. Changes to shared folders need approval from at least one member of another group.
+3. Changes only inside your own `languages/` folder can be approved by your own group. Changes to a shared folder need approval from the owning group's partner group (see the table in [API_SPEC.md](API_SPEC.md), Section 5.4).
 4. Only edit folders your group owns, unless you have agreed with the owning group.
 
-Full details are in [API_SPEC.md](API_SPEC.md), Section 5.
+Full details are in [API_SPEC.md](API_SPEC.md), Section 5. The module contract is in Section 7.
 
 ## Security Reminder
 
