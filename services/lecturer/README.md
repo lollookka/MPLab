@@ -14,7 +14,7 @@
 
 Lecturer Question Management is Group 4's shared-platform responsibility in the MPLab project.
 
-This component allows lecturers to create, retrieve, update and delete programming questions. It also provides question validation, persistent storage and test-case management to support programming exercises and automated assessment.
+This component allows lecturers to create, retrieve, update and archive programming questions. It also provides question validation, persistent storage and test-case management to support programming exercises and automated assessment.
 
 Lecturer Question Management is developed separately from the Python Execution Module.
 
@@ -27,7 +27,11 @@ The lecturer service integrates with:
 - **Group 5:** Automated assessment and test-case execution.
 - **Group 6:** Student submissions and results management.
 
-**Current Status:** Group 5 has confirmed the core question and test-case data requirements. Phase 1 (SQLite storage) has been implemented, including question and test-case CRUD operations, database constraints, error handling and a dedicated storage test suite. Final verification is pending execution of the automated tests and confirmation of the question-deletion policy with Group 6. Phase 2 (input validation) and the question service/query layers remain in progress.
+**Current Status:** Phase 1 SQLite storage has been implemented, including question and test-case CRUD operations, database constraints, error handling and a dedicated storage test suite. The existing storage test suite has been executed locally with all 53 tests passing on Python 3.14.3.
+
+Group 5 has confirmed the core question and test-case data requirements. Group 6 has also clarified the question deletion requirement, and Group 4 has adopted an archive-first approach. The storage interface (`INTERFACE.md`) has been updated to include the archive requirements. Implementation of the archive-related database changes and migration is pending.
+
+Phase 2 validation, the question service/query layers and full platform integration remain outstanding.
 
 ## 2. Group Members and Responsibilities
 
@@ -55,7 +59,7 @@ Maredu and Yashveena primarily contribute to the separate Python language module
 
 ## 3. Features and Functional Requirements
 
-The Lecturer Question Management component supports the following planned functionality.
+The Lecturer Question Management component supports the following functionality:
 
 | Feature | Description |
 |---|---|
@@ -63,7 +67,8 @@ The Lecturer Question Management component supports the following planned functi
 | List Questions | Retrieve a list of available questions |
 | Retrieve Question | Retrieve a specific question using its unique ID |
 | Update Question | Allow lecturers to modify existing questions |
-| Delete Question | Allow lecturers to delete questions according to the agreed deletion policy |
+| Archive Question | Make a question unavailable for new submissions without deleting its record |
+| Unarchive Question | Restore an archived question to active status |
 | Question Validation | Validate question information and associated test cases |
 | Question Storage | Persist question and test-case records using SQLite |
 | Test Case Management | Add, retrieve, update and remove test cases associated with questions |
@@ -77,8 +82,11 @@ Each question contains the following information:
 - Question title.
 - Question description.
 - Required programming language.
+- Archive status (`is_archived`).
 - Associated test cases.
 - Creation and modification timestamps where applicable.
+
+New questions should default to `is_archived=False`.
 
 The question description will use a documented text format. The exact choice between Markdown and plain text remains to be confirmed.
 
@@ -95,6 +103,24 @@ A test case stores:
 
 The system must distinguish between student-visible information and grading information.
 
+### 3.3 Question Archiving
+
+Group 4 has adopted an archive-first approach following coordination with Group 6.
+
+The intended behaviour is:
+
+1. Lecturers can archive questions that are no longer available for new submissions.
+2. Archived questions remain stored in the database.
+3. Existing submissions retain their original `question_id`.
+4. Archived questions remain retrievable when viewing historical submissions.
+5. New submissions must be rejected for archived questions.
+6. Archived questions are excluded from the exercise list by default, with the option to retrieve them when required.
+7. Questions should not be permanently deleted while existing submissions still reference them.
+
+The archive feature preserves the original question record and its associated test cases.
+
+Permanent deletion is a separate operation and requires an agreed data-retention policy with Group 6.
+
 ## 4. Technologies
 
 | Component | Technology |
@@ -102,7 +128,7 @@ The system must distinguish between student-visible information and grading info
 | Backend Language | Python |
 | Database | SQLite |
 | Communication | REST-style JSON API |
-| Testing | Python automated testing |
+| Testing | Python and pytest |
 | Frontend Integration | Group 3 shared frontend |
 | Assessment Integration | Group 5 assessment service |
 
@@ -144,7 +170,7 @@ services/lecturer/
 | `tests/test_question_storage.py` | Automated tests for SQLite storage operations | Liang |
 | `tests/test_lecturer_questions.py` | Broader lecturer-service tests and integration testing | Liang, with coordination by Shaif |
 
-**Implementation Progress:** `question_storage.py`, `INTERFACE.md`, `conftest.py` and `test_question_storage.py` have been added for Phase 1. The question service, query and validation modules, and broader lecturer-service tests remain to be implemented in their respective phases.
+**Implementation Progress:** The Phase 1 storage implementation, interface documentation, test fixture and dedicated storage tests are present. The archive-related storage implementation and database migration are pending. The question service, query and validation modules, and broader lecturer-service tests remain to be completed.
 
 ## 6. System Architecture and Workflow
 
@@ -155,7 +181,7 @@ The lecturer service acts as the backend between Group 3's frontend, the SQLite 
 1. A lecturer accesses the question management interface developed by Group 3.
 2. The frontend sends a request to Group 4's lecturer question service.
 3. The service validates the submitted question information.
-4. The appropriate create, retrieve, update or delete operation is performed.
+4. The appropriate create, retrieve, update, archive or unarchive operation is performed.
 5. The database stores or retrieves the relevant question and test-case records.
 6. The service returns the appropriate JSON response to the frontend.
 
@@ -168,7 +194,16 @@ The lecturer service acts as the backend between Group 3's frontend, the SQLite 
 5. Group 5 compares the program output against the expected output.
 6. Group 5 produces the aggregate assessment result for the requesting component.
 
-### 6.3 Component Architecture
+### 6.3 Archived Question and Historical Submission Workflow
+
+1. A lecturer archives a question that is no longer available for new submissions.
+2. The question's `is_archived` status is updated to `True`.
+3. The question record, original question ID and associated test cases remain stored.
+4. Group 6 prevents new submissions from being made against that archived question.
+5. Existing submissions continue referencing the original `question_id`.
+6. When a historical submission is viewed, the original question remains retrievable using its ID.
+
+### 6.4 Component Architecture
 
 ```text
                   Group 3
@@ -193,6 +228,14 @@ The lecturer service acts as the backend between Group 3's frontend, the SQLite 
                               |
                               v
                      Language Execution
+
+                  Group 6 — Submissions
+                              |
+                              v
+                    Original question_id
+                              |
+                              v
+                    Group 4 question lookup
 ```
 
 The database is managed exclusively by Group 4's lecturer service. Group 5 retrieves grading information through the dedicated grading endpoint.
@@ -209,12 +252,15 @@ Group 5 confirmed that an integer primary key is suitable for identifying questi
 | `title` | TEXT | Required | Question title displayed in the interface |
 | `description` | TEXT | Required | Programming problem statement |
 | `language` | TEXT | Required | Required programming language |
+| `is_archived` | BOOLEAN | Required, default `False` | Indicates whether the question is archived |
 | `created_at` | TIMESTAMP | Optional | Question creation timestamp |
 | `updated_at` | TIMESTAMP | Optional | Last modification timestamp |
 
 The `id` field is referenced by Group 5's assessment component and Group 6's submissions component through `question_id`.
 
 No additional slug is required.
+
+**Migration requirement:** Existing question records must be preserved when adding `is_archived`. Existing records should default to `False`, and their question IDs and associated test cases must remain unchanged.
 
 ### 7.2 Test Cases Table
 
@@ -244,6 +290,7 @@ id (PK)
 title
 description
 language
+is_archived
 created_at
 updated_at
      |
@@ -271,14 +318,14 @@ The validation component checks:
 - Valid question and test-case IDs.
 - Required test-case fields.
 - Correct data types and formats.
-- Valid test-case relationships.
+- Valid question and test-case relationships.
 - Valid visibility values.
 - Valid test-case ordering.
 - Missing or incomplete request information.
 
 Supported programming language identifiers must follow Group 1's API Specification v1.1, Section 4.
 
-### 7.5 Data Consistency
+### 7.5 Data Consistency and Archiving
 
 The service must ensure:
 
@@ -286,23 +333,25 @@ The service must ensure:
 - Question IDs remain stable when questions are updated.
 - Test cases are returned in `sort_order`.
 - Updating a question does not unintentionally remove its test cases.
-- Question deletion follows an agreed test-case deletion policy.
-
-The final deletion behavior and description format should be documented before implementation is considered complete.
+- Archiving does not delete the question or its associated test cases.
+- Archived questions remain retrievable by their original question IDs.
+- Existing submissions retain their references to the original questions.
+- New submissions are rejected for archived questions by the submission service.
+- Permanent deletion does not remove questions that are still referenced by submissions.
 
 ## 8. REST API Specification
 
 The lecturer service exposes REST-style JSON endpoints for Group 3's frontend and Group 5's assessment component.
 
-The following endpoints form the proposed integration contract based on Group 4's design and Group 5's response.
+The following endpoints form the proposed integration contract based on Group 4's design and Group 5's response. Archive-related HTTP endpoints remain subject to service-layer implementation and coordination with the other groups.
 
 | Method | Endpoint | Purpose | Caller |
 |---|---|---|---|
 | GET | `/api/questions` | Retrieve a list of questions | Group 3 |
-| GET | `/api/questions/{id}` | Retrieve student-facing question details | Group 3 |
+| GET | `/api/questions/{id}` | Retrieve question details | Group 3 |
 | POST | `/api/questions` | Create a question | Group 3 |
 | PUT | `/api/questions/{id}` | Update a question | Group 3 |
-| DELETE | `/api/questions/{id}` | Delete a question | Group 3 |
+| DELETE | `/api/questions/{id}` | Permanent deletion, subject to reference checks and agreed policy | Group 3 |
 | GET | `/api/questions/{id}/grading` | Retrieve complete grading information, including hidden test cases | Group 5 |
 
 ### 8.1 Create Question
@@ -335,6 +384,8 @@ The service validates the request and stores the question and associated test ca
 
 The question ID and test-case IDs are generated by the database.
 
+New questions default to `is_archived=False`.
+
 ### 8.2 Retrieve Question List
 
 **Method:** `GET`
@@ -351,13 +402,16 @@ The proposed summary response includes:
     {
       "id": 1,
       "title": "Add Two Numbers",
-      "language": "python"
+      "language": "python",
+      "is_archived": false
     }
   ]
 }
 ```
 
-The final list response format and any additional fields must be confirmed with Group 3.
+Archived questions should be excluded from the normal exercise list by default. The storage interface provides an option to include archived questions when required.
+
+The final list response format and visibility requirements must be confirmed with Group 3.
 
 ### 8.3 Retrieve Individual Question
 
@@ -373,7 +427,10 @@ The response may include:
 - Title.
 - Description.
 - Required programming language.
+- Archive status where appropriate.
 - Student-visible test-case information, according to the agreed frontend requirements.
+
+Archived questions must remain retrievable by their original IDs, particularly when an existing submission needs to display its original question.
 
 **Security requirement:** Hidden test-case expected outputs must never be exposed through this student-facing endpoint.
 
@@ -395,19 +452,34 @@ The update operation must:
 - Update the associated test cases according to the agreed update behavior.
 - Maintain database consistency.
 
-### 8.5 Delete Question
+### 8.5 Archive and Unarchive Question
+
+The storage interface defines the following operations:
+
+- `archive_question(question_id)` — marks a question as archived.
+- `unarchive_question(question_id)` — restores a question to active status.
+
+Archiving must not delete the question, change its ID or remove its associated test cases.
+
+The service/API routes for these operations must be coordinated with Group 3 before implementation.
+
+The submission service must reject new submissions for archived questions. This behaviour must be coordinated with Group 6.
+
+### 8.6 Permanent Question Deletion
 
 **Method:** `DELETE`
 
 **Endpoint:** `/api/questions/{id}`
 
-Deletes an existing question according to the agreed deletion policy.
+Permanent deletion is separate from archiving.
 
-The service must handle unknown question IDs and maintain referential integrity with associated test cases.
+A question must not be permanently deleted while existing submissions still reference it.
 
-The final deletion behavior must be coordinated with Group 6 because submissions may reference existing question IDs.
+Before permanent deletion is allowed, the service must verify that the question is no longer referenced by submissions. The final permanent-deletion and retention policy must be agreed with Group 6.
 
-### 8.6 Retrieve Grading Information
+For questions that are simply no longer relevant, archiving should be used instead.
+
+### 8.7 Retrieve Grading Information
 
 **Method:** `GET`
 
@@ -457,7 +529,7 @@ This response is intended for assessment use, not direct student access.
 
 Access restrictions for this endpoint must be agreed upon and implemented before deployment.
 
-### 8.7 Error Handling
+### 8.8 Error Handling
 
 The service should return consistent JSON error responses for:
 
@@ -468,6 +540,7 @@ The service should return consistent JSON error responses for:
 - Invalid test-case information.
 - Database operation failures.
 - Invalid request formats.
+- Attempts to submit to archived questions, where the submission service enforces this rule.
 
 The exact HTTP status codes and error response structure must be agreed with Group 3 and Group 5.
 
@@ -485,9 +558,9 @@ Integration requirements:
 - Display individual question information.
 - Create new questions.
 - Edit existing questions.
-- Delete questions.
-- Manage associated test cases.
+- Archive and unarchive questions.
 - Display appropriate validation and error messages.
+- Retrieve historical questions when viewing existing submissions, where required.
 
 Group 4 and Group 3 must confirm the distinction between student-facing question information and the lecturer's full question editor.
 
@@ -516,8 +589,6 @@ Group 5 proposes the following output comparison procedure:
 2. Compare the full output strings.
 3. Do not trim trailing whitespace unless both groups agree to change the rule.
 
-Group 5 will document its comparison rules in `services/assessment/README.md`.
-
 #### Assessment Result Handling
 
 Group 5 proposes an aggregate grading response containing:
@@ -543,16 +614,19 @@ The final grading response contract must be coordinated with Group 3.
 
 Group 6 is responsible for student submissions and results management.
 
-The submission service will reference questions using `question_id`.
+Group 6 has clarified the following requirements regarding archived questions:
 
-The following details require confirmation:
+1. Existing submissions must retain their link to the original question.
+2. Archived questions must remain retrievable when viewing historical submissions.
+3. New submissions must not be accepted for archived questions.
+4. Group 4 can decide how archived questions are displayed in the exercise list.
+5. Permanent deletion must be treated separately from archiving because deleting a question may cause complications for existing submissions.
 
-- Whether submission requests contain only `question_id` and `source_code`.
-- Whether a `submission_id` is also required.
-- Whether Group 5 must return or retain the submission ID.
-- How submission results are associated with the corresponding question.
+Based on this agreement, Group 4 will maintain stable question IDs and preserve archived question records.
 
-Group 4 must maintain stable question IDs to support this integration.
+The submission service must check the question's archive status before accepting new submissions.
+
+The exact permanent-deletion and data-retention policy requires further agreement before implementation.
 
 ### 9.4 Group 1 — API Specification
 
@@ -592,7 +666,12 @@ The lecturer question management component will be tested using automated tests 
 | Retrieve an existing question | Correct question returned |
 | Retrieve a list of questions | Matching questions returned |
 | Update an existing question | Stored information updated |
-| Delete an existing question | Agreed deletion behavior applied |
+| Archive a question | Question marked as archived without deletion |
+| Unarchive a question | Question restored to active status |
+| Retrieve an archived question | Original question returned using its ID |
+| List questions without archive option | Archived questions excluded |
+| List questions with archive option | Archived questions included |
+| Attempt to permanently delete a referenced question | Deletion prevented |
 | Retrieve an unknown question | Appropriate not-found response |
 | Submit invalid question data | Validation error returned |
 | Submit an unsupported language | Request rejected |
@@ -609,8 +688,20 @@ The lecturer question management component will be tested using automated tests 
 | Retrieve test cases in order | Test cases returned according to `sort_order` |
 | Submit invalid test-case data | Validation error returned |
 | Use an unknown question ID | Appropriate error returned |
+| Archive a question | Associated test cases remain intact |
 
-### 10.3 Hidden Test Case Security Tests
+### 10.3 Database Migration Tests
+
+| Test Case | Expected Result |
+|---|---|
+| Open an existing database without `is_archived` | Migration adds the archive field |
+| Migrate existing questions | Existing questions remain intact |
+| Check migrated archive status | Existing questions default to `False` |
+| Check question IDs after migration | Original IDs remain unchanged |
+| Check associated test cases after migration | Existing test cases remain intact |
+| Initialise an already migrated database | Initialisation remains safe and idempotent |
+
+### 10.4 Hidden Test Case Security Tests
 
 | Test Case | Expected Result |
 |---|---|
@@ -619,7 +710,7 @@ The lecturer question management component will be tested using automated tests 
 | Submit a hidden test case | Hidden status is maintained |
 | Return failed hidden test result | Expected and actual output are not exposed to students |
 
-### 10.4 Integration Tests
+### 10.5 Integration Tests
 
 | Test Case | Expected Result |
 |---|---|
@@ -629,9 +720,11 @@ The lecturer question management component will be tested using automated tests 
 | Group 5 retrieves grading information | Complete grading data is returned |
 | Group 5 executes test cases | Assessment can use the retrieved test cases |
 | Group 6 references a question | Stable question ID is available |
+| Group 6 attempts a new submission to an archived question | Submission is rejected |
+| Group 6 views an existing submission | Original question remains retrievable |
 | Database operation failure | Error handled appropriately |
 
-### 10.5 Output Comparison Requirements
+### 10.6 Output Comparison Requirements
 
 Group 5's proposed comparison procedure must be reflected in the integration tests:
 
@@ -641,9 +734,22 @@ Group 5's proposed comparison procedure must be reflected in the integration tes
 
 Testing evidence and results must be documented after implementation.
 
-**Phase 1 Storage Tests:** A dedicated test suite has been implemented in `tests/test_question_storage.py`. It covers database initialisation, question and test-case operations, hidden-test filtering, ordering, unknown IDs, database errors, foreign-key enforcement and transaction rollback.
+**Phase 1 Storage Test Evidence:** The dedicated test suite in `tests/test_question_storage.py` was executed locally using:
 
-The test suite still needs to be executed and its results recorded.
+```powershell
+python -m pytest services/lecturer/tests -v
+```
+
+Result:
+
+- 53 tests collected.
+- 53 tests passed.
+- 0 failures.
+- 0 errors.
+- Execution time: approximately 1.27 seconds.
+- Environment: Python 3.14.3.
+
+These results verify the existing storage implementation before the archive-first changes. The new archive and migration tests must be added and executed after Liang completes those changes.
 
 **Overall Lecturer-Service Testing:** Pending implementation of the validation, service and query layers, followed by unit and integration verification.
 
@@ -684,7 +790,7 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 
 ## 12. Development Status
 
-**Current Phase:** Phase 1 — SQLite Storage (Implementation Completed; Final Verification Pending)
+**Current Phase:** Phase 1 — SQLite Storage (Initial Implementation and Local Tests Completed; Archive Changes Pending)
 
 | Component | Status |
 |---|---|
@@ -698,10 +804,15 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 | Foreign-key enforcement and transaction rollback | Implemented |
 | Storage error handling | Implemented |
 | Hidden test-case filtering and ordering | Implemented |
-| Storage interface documentation (`INTERFACE.md`) | Added |
-| Storage test fixture (`conftest.py`) | Added |
-| Automated storage tests (`test_question_storage.py`) | Implemented; execution pending |
-| Question deletion policy | Provisional `CASCADE`; Group 6 confirmation pending |
+| Storage interface documentation (`INTERFACE.md`) | Updated with archive-first requirements |
+| Storage test fixture (`conftest.py`) | Implemented |
+| Existing automated storage tests | 53 passed locally |
+| Archive field (`is_archived`) | Specified; implementation pending |
+| Archive and unarchive storage methods | Specified; implementation pending |
+| Archived question retrieval and list filtering | Specified; implementation pending |
+| Existing database migration | Specified; implementation pending |
+| Archive and migration tests | Pending |
+| Question deletion policy | Archive-first approach agreed with Group 6; permanent deletion policy requires further agreement |
 | Question validation (Phase 2) | Not yet implemented |
 | Question service (`question_service.py`) | Not yet implemented |
 | Question queries (`question_queries.py`) | Not yet implemented |
@@ -712,12 +823,18 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 | Submission integration | Pending |
 | Group 5 partner review | Required before merging changes to `services/lecturer/` |
 
-**Phase 1 Completion Criteria:**
+### 12.1 Phase 1 Completion Requirements
 
-1. Execute the automated storage test suite and confirm that all tests pass.
-2. Confirm the question-deletion policy with Group 6 because student submissions reference `question_id`.
+The following work remains before the archive-related storage update can be considered complete:
 
-The storage implementation is in place, but Phase 1 should only be marked fully verified after these outstanding checks are completed.
+1. Add `is_archived` to the Questions table.
+2. Implement `archive_question()` and `unarchive_question()`.
+3. Update `get_question()` and `list_questions()` according to the interface.
+4. Migrate existing databases without losing question records or test cases.
+5. Add and execute tests for archiving, unarchiving and database migration.
+6. Confirm that permanent deletion cannot break existing submission references.
+
+The existing 53 passing tests verify the earlier storage implementation, not the new archive functionality.
 
 This status does not imply that the complete Lecturer Question Management service has been implemented, integrated or deployed.
 
@@ -725,16 +842,18 @@ This status does not imply that the complete Lecturer Question Management servic
 
 The following activities are planned to complete the Lecturer Question Management component.
 
-1. Run `python -m pytest services/lecturer/tests -v` from the repository root and resolve any Phase 1 storage-test failures.
-2. Confirm the question-deletion policy with Group 6 because submissions reference `question_id`.
-3. Review `INTERFACE.md` with Keertti and Sanchay to ensure the storage methods support their service and query implementations.
-4. Implement Phase 2 question and test-case validation.
-5. Implement question creation and editing in `question_service.py`.
-6. Implement question listing, retrieval and deletion in `question_queries.py`.
-7. Finalize student-facing response requirements with Group 3 and the grading endpoint contract with Group 5.
-8. Implement and test the lecturer API/service integration.
-9. Verify assessment compatibility with Group 5 and question-ID compatibility with Group 6.
-10. Request the required Group 5 review before merging changes to `main`.
+1. Liang implements the archive-first storage changes in `question_storage.py`.
+2. Add the `is_archived` field and database migration while preserving existing question records and test cases.
+3. Implement `archive_question()` and `unarchive_question()`.
+4. Update question retrieval and listing to support archived questions.
+5. Add and execute archive and migration tests.
+6. Review the updated storage implementation and confirm that the existing tests still pass.
+7. Keertti and Sanchay align their service and query implementations with the updated `INTERFACE.md`.
+8. Implement Phase 2 question and test-case validation.
+9. Finalize student-facing response requirements with Group 3 and the grading endpoint contract with Group 5.
+10. Implement and test the lecturer API/service integration.
+11. Verify assessment compatibility with Group 5 and question-ID compatibility with Group 6.
+12. Request the required Group 5 review before merging changes to `main`.
 
 ## 14. References
 
