@@ -23,7 +23,7 @@ storage = QuestionStorage(":memory:")    # in-memory, for tests
 
 `QuestionStorage(db_path: str | None = None)` creates the tables if they don't exist (`init_db()` is idempotent and runs automatically). Each call opens its own connection with `PRAGMA foreign_keys = ON`, so you can share one instance across requests. The `pytest` fixture `storage` in `tests/conftest.py` gives you a fresh temporary DB.
 
-**Database migration:** Existing question records must remain available after the archive field is introduced. Existing questions should default to `is_archived=False` during migration. The migration must preserve existing question IDs and test cases.
+**Database migration:** Existing question records must remain available after the archive field is introduced. Existing questions should default to `is_archived=False` during migration. The migration must preserve existing question IDs and test cases. This happens automatically: creating a `QuestionStorage` on an older database file adds the column.
 
 ## Return formats
 
@@ -84,7 +84,7 @@ Catch `NotFoundError` **before** `StorageError`.
 | `get_question(question_id, include_test_cases=False, include_hidden=True)` | `question_id: int`, `include_test_cases: bool`, `include_hidden: bool` (filters hidden test cases out of the list) | Question dict, including archived questions. `test_cases` included only if `include_test_cases=True` | `QuestionNotFoundError`, `StorageError` |
 | `list_questions(include_archived=False)` | `include_archived: bool` | `list[question dict]` ordered by `id`, without test cases. Excludes archived questions by default; includes them when `True`. `[]` if none | `StorageError` |
 | `update_question(question_id, *, title=None, description=None, language=None)` | Keyword-only; `None` = leave unchanged | Updated question dict (no `test_cases`). ID never changes, test cases are **not** touched, `updated_at` refreshed | `QuestionNotFoundError`, `StorageError` |
-| `archive_question(question_id)` | `question_id: int` | Updated question dict with `is_archived=True`. Does not delete the question or its test cases | `QuestionNotFoundError`, `StorageError` |
+| `archive_question(question_id)` | `question_id: int` | Updated question dict with `is_archived=True`. Does not delete the question or its test cases. Archiving an already archived question (or unarchiving an active one) changes nothing; `updated_at` is refreshed only when the status changes | `QuestionNotFoundError`, `StorageError` |
 | `unarchive_question(question_id)` | `question_id: int` | Updated question dict with `is_archived=False` | `QuestionNotFoundError`, `StorageError` |
 | `delete_question(question_id)` | `question_id: int` | `None`. Permanent deletion is only permitted after confirming that no submissions reference the question. Use archiving instead for questions with existing submissions | `QuestionNotFoundError`, `StorageError` |
 

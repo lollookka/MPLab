@@ -9,9 +9,23 @@ and the foreign key from ``Test_Cases.question_id`` to ``Questions.id``) plus
 
 Schema (README Section 7)
 -------------------------
-Questions(id, title, description, language, created_at, updated_at)
+Questions(id, title, description, language, is_archived, created_at,
+          updated_at)
 Test_Cases(id, question_id -> Questions.id, stdin, expected_stdout,
            is_hidden, sort_order)
+
+Databases created before ``is_archived`` existed are migrated automatically
+when a QuestionStorage is created (see ``_migrate``): the column is added,
+every existing question becomes active (``is_archived = False``), and
+question IDs and test cases are left untouched.
+
+Archiving (README Section 3.3, archive-first policy agreed with Group 6)
+-------------------------------------------------------------------------
+``archive_question`` / ``unarchive_question`` only flip ``is_archived``.
+An archived question keeps its ID and test cases, is still returned by
+``get_question``, and is left out of ``list_questions`` unless
+``include_archived=True``. Rejecting new submissions for archived questions
+is the submission service's job (Group 6), not this module's.
 
 Database location
 -----------------
@@ -38,12 +52,13 @@ subclass; raw ``sqlite3`` exceptions never leak out.
 Both "not found" errors subclass ``NotFoundError`` so callers can map them to
 HTTP 404 with a single ``except NotFoundError``.
 
-Deletion policy (NOT YET AGREED -- see delete_question)
--------------------------------------------------------
-Deleting a question currently CASCADE-deletes its test cases. This is a
-placeholder until the team (and Group 6, whose submissions reference
-question IDs) agree on the final policy. The choice is made in exactly one
-place: the ``ON DELETE`` clause in ``_TEST_CASES_FK_ON_DELETE``.
+Permanent deletion (policy NOT YET AGREED -- see delete_question)
+-----------------------------------------------------------------
+Use archiving for questions that are no longer offered. ``delete_question``
+removes the question for good and CASCADE-deletes its test cases; it does
+not (and cannot) check whether Group 6 submissions still reference the
+question. The cascade choice is made in exactly one place:
+``_TEST_CASES_FK_ON_DELETE``.
 """
 
 from __future__ import annotations
@@ -84,6 +99,7 @@ CREATE TABLE IF NOT EXISTS Questions (
     title       TEXT NOT NULL,
     description TEXT NOT NULL,
     language    TEXT NOT NULL,
+    is_archived BOOLEAN NOT NULL DEFAULT 0,
     created_at  TIMESTAMP,
     updated_at  TIMESTAMP
 );
@@ -102,7 +118,15 @@ CREATE INDEX IF NOT EXISTS idx_test_cases_question_order
     ON Test_Cases (question_id, sort_order);
 """
 
-_QUESTION_COLUMNS = "id, title, description, language, created_at, updated_at"
+# Migration for databases created before is_archived was added. Existing rows
+# get the DEFAULT, i.e. 0 (active). Keep in sync with the CREATE TABLE above.
+_ADD_IS_ARCHIVED = (
+    "ALTER TABLE Questions ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT 0"
+)
+
+_QUESTION_COLUMNS = (
+    "id, title, description, language, is_archived, created_at, updated_at"
+)
 _TEST_CASE_COLUMNS = "id, question_id, stdin, expected_stdout, is_hidden, sort_order"
 
 
@@ -140,7 +164,9 @@ def _now() -> str:
 
 
 def _question_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
-    return {key: row[key] for key in row.keys()}
+    question = {key: row[key] for key in row.keys()}
+    question["is_archived"] = bool(question["is_archived"])
+    return question
 
 
 def _test_case_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -218,9 +244,29 @@ class QuestionStorage:
             self._memory_conn = None
 
     def init_db(self) -> None:
-        """Create the tables and index if they do not exist (idempotent)."""
+        """Create the tables and index if they do not exist, then migrate.
+
+        Safe to run any number of times, on a new or an existing database.
+        """
         with self._transaction() as conn:
             conn.executescript(_SCHEMA)
+            self._migrate(conn)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Bring an older database up to the current schema.
+
+        Adds ``Questions.is_archived`` (default 0 = active) if it is missing.
+        ALTER TABLE ... ADD COLUMN keeps every existing row, ID and the
+        AUTOINCREMENT counter, and does not touch Test_Cases.
+
+        BEGIN IMMEDIATE takes the write lock before checking, so two
+        processes starting at once cannot both try to add the column.
+        """
+        conn.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(Questions)")}
+        if "is_archived" not in columns:
+            conn.execute(_ADD_IS_ARCHIVED)
 
     # -- internal lookups ---------------------------------------------------
     @staticmethod
@@ -282,6 +328,7 @@ class QuestionStorage:
         ``test_cases`` items are dicts with keys stdin, expected_stdout,
         is_hidden, sort_order. If any insert fails, nothing is stored.
 
+        New questions are active (``is_archived`` False).
         Returns the stored question dict including ``test_cases`` (ordered).
         """
         now = _now()
@@ -304,7 +351,7 @@ class QuestionStorage:
         include_test_cases: bool = False,
         include_hidden: bool = True,
     ) -> dict[str, Any]:
-        """Return one question.
+        """Return one question, whether it is active or archived.
 
         With ``include_test_cases=True`` the dict gets a ``test_cases`` list
         (ordered by sort_order); ``include_hidden=False`` leaves hidden test
@@ -320,13 +367,17 @@ class QuestionStorage:
                 )
             return question
 
-    def list_questions(self) -> list[dict[str, Any]]:
-        """Return all questions ordered by id (without test cases)."""
+    def list_questions(self, include_archived: bool = False) -> list[dict[str, Any]]:
+        """Return questions ordered by id (without test cases).
+
+        Archived questions are left out unless ``include_archived=True``.
+        """
+        sql = f"SELECT {_QUESTION_COLUMNS} FROM Questions"
+        if not include_archived:
+            sql += " WHERE is_archived = 0"
+        sql += " ORDER BY id"
         with self._transaction() as conn:
-            rows = conn.execute(
-                f"SELECT {_QUESTION_COLUMNS} FROM Questions ORDER BY id"
-            ).fetchall()
-            return [_question_row_to_dict(r) for r in rows]
+            return [_question_row_to_dict(r) for r in conn.execute(sql)]
 
     def update_question(
         self,
@@ -360,12 +411,43 @@ class QuestionStorage:
                 raise QuestionNotFoundError(question_id)
             return self._fetch_question(conn, question_id)
 
-    def delete_question(self, question_id: int) -> None:
-        """Delete a question.
+    def archive_question(self, question_id: int) -> dict[str, Any]:
+        """Mark a question as archived (no longer offered for new submissions).
 
-        DELETION POLICY (placeholder, not yet agreed with the team / Group 6):
-        the question's test cases are CASCADE-deleted with it. To change
-        this, edit ``_TEST_CASES_FK_ON_DELETE`` at the top of this module.
+        The question keeps its ID and test cases and stays retrievable with
+        ``get_question``. Archiving an already archived question is a no-op.
+        ``updated_at`` is refreshed only when the status actually changes.
+
+        Returns the question dict (without test cases).
+        Raises QuestionNotFoundError if the ID does not exist.
+        """
+        return self._set_archived(question_id, True)
+
+    def unarchive_question(self, question_id: int) -> dict[str, Any]:
+        """Make an archived question active again. Same rules as archive_question."""
+        return self._set_archived(question_id, False)
+
+    def _set_archived(self, question_id: int, archived: bool) -> dict[str, Any]:
+        with self._transaction() as conn:
+            conn.execute(
+                "UPDATE Questions SET is_archived = ?, updated_at = ? "
+                "WHERE id = ? AND is_archived != ?",
+                (int(archived), _now(), question_id, int(archived)),
+            )
+            # No row changed: either it was already in that state, or the ID
+            # does not exist -- _fetch_question raises in the second case.
+            return self._fetch_question(conn, question_id)
+
+    def delete_question(self, question_id: int) -> None:
+        """Permanently delete a question and its test cases.
+
+        Prefer ``archive_question``. Permanent deletion must only be used once
+        no submissions reference the question; this layer cannot check that,
+        so the caller (with Group 6) must. The final permanent-deletion policy
+        is not yet agreed.
+
+        Test cases are CASCADE-deleted with the question. To change this,
+        edit ``_TEST_CASES_FK_ON_DELETE`` at the top of this module.
 
         Raises QuestionNotFoundError if the ID does not exist.
         """

@@ -94,6 +94,7 @@ class TestQuestions:
         assert q["description"] == "Read two numbers and print their sum."
         assert q["language"] == "python"
         assert q["created_at"] and q["updated_at"]
+        assert q["is_archived"] is False
         assert q["test_cases"] == []
 
     def test_create_question_with_test_cases(self, storage):
@@ -398,3 +399,234 @@ class TestDatabaseErrors:
             conn.execute("DROP TABLE Test_Cases")
         with pytest.raises(StorageError):
             storage.list_test_cases(q["id"])
+
+
+# ---------------------------------------------------------------------------
+# Archiving (README Section 3.3 / 10.1 / 10.2)
+# ---------------------------------------------------------------------------
+class TestArchiving:
+    def test_archive_question(self, storage):
+        q = make_question(storage)
+        archived = storage.archive_question(q["id"])
+        assert archived["id"] == q["id"]
+        assert archived["is_archived"] is True
+        assert (archived["title"], archived["description"], archived["language"]) == (
+            q["title"], q["description"], q["language"],
+        )
+
+    def test_unarchive_question(self, storage):
+        q = make_question(storage)
+        storage.archive_question(q["id"])
+        restored = storage.unarchive_question(q["id"])
+        assert restored["is_archived"] is False
+        assert storage.get_question(q["id"])["is_archived"] is False
+
+    def test_archived_question_still_retrievable(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        storage.archive_question(q["id"])
+        fetched = storage.get_question(q["id"], include_test_cases=True)
+        assert fetched["id"] == q["id"]
+        assert fetched["is_archived"] is True
+        assert fetched["test_cases"] == q["test_cases"]
+
+    def test_archive_keeps_test_cases(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        storage.archive_question(q["id"])
+        assert storage.list_test_cases(q["id"]) == q["test_cases"]
+        for t in q["test_cases"]:
+            assert storage.get_test_case(t["id"]) == t
+
+    def test_list_excludes_archived_by_default(self, storage):
+        a = make_question(storage, title="A")
+        b = make_question(storage, title="B")
+        c = make_question(storage, title="C")
+        storage.archive_question(b["id"])
+        assert [q["id"] for q in storage.list_questions()] == [a["id"], c["id"]]
+        assert all(q["is_archived"] is False for q in storage.list_questions())
+
+    def test_list_with_include_archived(self, storage):
+        a = make_question(storage, title="A")
+        b = make_question(storage, title="B")
+        storage.archive_question(b["id"])
+        listed = storage.list_questions(include_archived=True)
+        assert [(q["id"], q["is_archived"]) for q in listed] == [
+            (a["id"], False), (b["id"], True),
+        ]
+
+    def test_unarchived_question_listed_again(self, storage):
+        q = make_question(storage)
+        storage.archive_question(q["id"])
+        assert storage.list_questions() == []
+        storage.unarchive_question(q["id"])
+        assert [x["id"] for x in storage.list_questions()] == [q["id"]]
+
+    def test_archive_is_idempotent(self, storage, monkeypatch):
+        q = make_question(storage)
+        monkeypatch.setattr(qs, "_now", lambda: "2026-03-03T00:00:00+00:00")
+        first = storage.archive_question(q["id"])
+        monkeypatch.setattr(qs, "_now", lambda: "2026-04-04T00:00:00+00:00")
+        second = storage.archive_question(q["id"])
+        assert second == first  # no change, updated_at not bumped
+        assert second["updated_at"] == "2026-03-03T00:00:00+00:00"
+
+    def test_unarchive_active_question_is_noop(self, storage):
+        q = make_question(storage)
+        result = storage.unarchive_question(q["id"])
+        assert result["is_archived"] is False
+        assert result["updated_at"] == q["updated_at"]
+
+    def test_archive_refreshes_updated_at(self, storage, monkeypatch):
+        monkeypatch.setattr(qs, "_now", lambda: "2026-01-01T00:00:00+00:00")
+        q = make_question(storage)
+        monkeypatch.setattr(qs, "_now", lambda: "2026-02-02T00:00:00+00:00")
+        archived = storage.archive_question(q["id"])
+        assert archived["created_at"] == "2026-01-01T00:00:00+00:00"
+        assert archived["updated_at"] == "2026-02-02T00:00:00+00:00"
+
+    def test_update_keeps_archive_status(self, storage):
+        q = make_question(storage)
+        storage.archive_question(q["id"])
+        assert storage.update_question(q["id"], title="Renamed")["is_archived"] is True
+
+    def test_archive_does_not_affect_other_questions(self, storage):
+        a = make_question(storage, title="A")
+        b = make_question(storage, title="B")
+        storage.archive_question(a["id"])
+        assert storage.get_question(b["id"])["is_archived"] is False
+
+    @pytest.mark.parametrize("method", ["archive_question", "unarchive_question"])
+    def test_unknown_id(self, storage, method):
+        with pytest.raises(QuestionNotFoundError) as info:
+            getattr(storage, method)(UNKNOWN_ID)
+        assert info.value.question_id == UNKNOWN_ID
+
+
+# ---------------------------------------------------------------------------
+# Migration of databases created before is_archived (README Section 10.3)
+# ---------------------------------------------------------------------------
+# Exact Phase 1 schema, i.e. what databases created before the archive
+# change look like.
+PHASE1_SCHEMA = """
+CREATE TABLE Questions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL,
+    language    TEXT NOT NULL,
+    created_at  TIMESTAMP,
+    updated_at  TIMESTAMP
+);
+CREATE TABLE Test_Cases (
+    id              INTEGER PRIMARY KEY,
+    question_id     INTEGER NOT NULL
+                    REFERENCES Questions(id) ON DELETE CASCADE,
+    stdin           TEXT NOT NULL,
+    expected_stdout TEXT NOT NULL,
+    is_hidden       BOOLEAN NOT NULL,
+    sort_order      INTEGER NOT NULL
+);
+CREATE INDEX idx_test_cases_question_order ON Test_Cases (question_id, sort_order);
+"""
+
+
+@pytest.fixture
+def phase1_db(tmp_path):
+    """A Phase 1 database (no is_archived) with data and a gap in the IDs."""
+    path = tmp_path / "phase1.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(PHASE1_SCHEMA)
+        conn.executemany(
+            "INSERT INTO Questions (id, title, description, language, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (1, "Q1", "D1", "python", "2026-12-01T00:00:00+00:00", "2026-12-02T00:00:00+00:00"),
+                (2, "Q2", "D2", "c", "2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00"),
+                (3, "Q3", "D3", "cpp", "2026-12-03T00:00:00+00:00", "2026-12-03T00:00:00+00:00"),
+            ],
+        )
+        conn.execute("DELETE FROM Questions WHERE id = 2")  # leaves an ID gap
+        conn.executemany(
+            "INSERT INTO Test_Cases (id, question_id, stdin, expected_stdout, is_hidden, sort_order) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (10, 1, "1 2\n", "3\n", 0, 2),
+                (11, 1, "5 5\n", "10\n", 1, 1),
+                (12, 3, "", "hi\n", 0, 1),
+            ],
+        )
+    conn.close()
+    return path
+
+
+def _columns(path):
+    with sqlite3.connect(path) as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(Questions)")]
+    conn.close()
+    return cols
+
+
+class TestMigration:
+    def test_migration_adds_is_archived(self, phase1_db):
+        assert "is_archived" not in _columns(phase1_db)
+        QuestionStorage(str(phase1_db))
+        assert "is_archived" in _columns(phase1_db)
+
+    def test_existing_questions_intact_and_active(self, phase1_db):
+        storage = QuestionStorage(str(phase1_db))
+        assert storage.list_questions() == [
+            {
+                "id": 1, "title": "Q1", "description": "D1", "language": "python",
+                "is_archived": False,
+                "created_at": "2026-12-01T00:00:00+00:00",
+                "updated_at": "2026-12-02T00:00:00+00:00",
+            },
+            {
+                "id": 3, "title": "Q3", "description": "D3", "language": "cpp",
+                "is_archived": False,
+                "created_at": "2026-12-03T00:00:00+00:00",
+                "updated_at": "2026-12-03T00:00:00+00:00",
+            },
+        ]
+
+    def test_ids_unchanged_and_not_reused(self, phase1_db):
+        storage = QuestionStorage(str(phase1_db))
+        assert [q["id"] for q in storage.list_questions(include_archived=True)] == [1, 3]
+        with pytest.raises(QuestionNotFoundError):
+            storage.get_question(2)
+        # AUTOINCREMENT counter survives: the next ID is 4, never a reused 2.
+        assert make_question(storage)["id"] == 4
+
+    def test_test_cases_intact(self, phase1_db):
+        storage = QuestionStorage(str(phase1_db))
+        assert storage.list_test_cases(1) == [
+            {"id": 11, "question_id": 1, "stdin": "5 5\n", "expected_stdout": "10\n",
+             "is_hidden": True, "sort_order": 1},
+            {"id": 10, "question_id": 1, "stdin": "1 2\n", "expected_stdout": "3\n",
+             "is_hidden": False, "sort_order": 2},
+        ]
+        assert [t["id"] for t in storage.list_test_cases(3)] == [12]
+
+    def test_migrated_questions_can_be_archived(self, phase1_db):
+        storage = QuestionStorage(str(phase1_db))
+        storage.archive_question(1)
+        assert [q["id"] for q in storage.list_questions()] == [3]
+        assert storage.get_question(1)["is_archived"] is True
+
+    def test_init_on_migrated_db_is_idempotent(self, phase1_db):
+        storage = QuestionStorage(str(phase1_db))
+        storage.archive_question(1)
+        again = QuestionStorage(str(phase1_db))
+        again.init_db()
+        assert _columns(phase1_db).count("is_archived") == 1
+        assert again.get_question(1)["is_archived"] is True  # not reset to False
+        assert len(again.list_test_cases(1)) == 2
+
+    def test_new_database_has_is_archived(self, tmp_path):
+        path = tmp_path / "new.db"
+        QuestionStorage(str(path))
+        assert "is_archived" in _columns(path)
+
+    def test_is_archived_cannot_be_null(self, storage):
+        q = make_question(storage)
+        with pytest.raises(StorageError):
+            with storage._transaction() as conn:
+                conn.execute("UPDATE Questions SET is_archived = NULL WHERE id = ?", (q["id"],))
