@@ -234,6 +234,35 @@ class DockerUnitTests(unittest.TestCase):
             r = executor.execute({"language": "cpp", "source_code": HELLO_SOURCE})
         self.assertEqual(r["status"], "internal_error")
 
+        with patch(
+            "executor.subprocess.Popen",
+            return_value=_fake_proc(
+                1,
+                b"The command 'docker' could not be found in this WSL 2 distro.\n",
+                b"",
+            ),
+        ):
+            r = executor.execute({"language": "cpp", "source_code": HELLO_SOURCE})
+        self.assertEqual(r["status"], "internal_error")
+        self.assertIn("WSL 2", r["stderr"])
+
+        # Student output matching daemon/WSL messages must not spoof internal_error.
+        procs = [
+            _fake_proc(0),
+            _fake_proc(0, b"Cannot connect to the Docker daemon\n", b""),
+        ]
+        with patch("executor.subprocess.Popen", side_effect=procs):
+            r = executor.execute({"language": "cpp", "source_code": HELLO_SOURCE})
+        self.assertEqual(r["status"], "success")
+        self.assertIn("Cannot connect to the Docker daemon", r["stdout"])
+
+        with patch(
+            "executor.subprocess.Popen",
+            return_value=_fake_proc(1, b"", b'main.cpp:1: error: "Cannot connect to the Docker daemon"'),
+        ):
+            r = executor.execute({"language": "cpp", "source_code": HELLO_SOURCE})
+        self.assertEqual(r["status"], "compile_error")
+
 
 @unittest.skipIf(DOCKER_SKIP, DOCKER_SKIP or "")
 class DockerEndToEndTests(unittest.TestCase):

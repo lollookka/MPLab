@@ -65,6 +65,13 @@ def _clip(data):
     return data[:OUTPUT_LIMIT_BYTES].decode("utf-8", errors="replace")
 
 
+WSL_DOCKER_STUB_PREFIX = "The command 'docker' could not be found in this WSL 2 distro."
+
+
+def _is_wsl_docker_stub(code, out_text, err_text):
+    return code == 1 and not err_text and out_text.startswith(WSL_DOCKER_STUB_PREFIX)
+
+
 def _docker_cmd(name, workdir, writable, limit_s, inner_cmd):
     mount = f"{workdir}:/code" + ("" if writable else ":ro")
     return [
@@ -141,15 +148,15 @@ def _compile(workdir):
     """Compile main.cpp inside Docker. Returns None on success, else response."""
     name = f"mplab-cpp-compile-{uuid.uuid4().hex[:12]}"
     cmd = _docker_cmd(name, workdir, True, COMPILE_LIMIT_S, ["g++", "main.cpp", "-o", "prog"])
-    timed_out, code, _, err, _ = _run_container(
+    timed_out, code, out, err, _ = _run_container(
         name, cmd, None, COMPILE_LIMIT_S + HOST_TIMEOUT_GRACE_S
     )
     if not timed_out and code == 0:
         return None
-    err_text = _clip(err or b"")
-    if code == 125 or (code is not None and code < 0):
+    out_text, err_text = _clip(out or b""), _clip(err or b"")
+    if code == 125 or (code is not None and code < 0) or _is_wsl_docker_stub(code, out_text, err_text):
         return _internal_error(
-            err_text or "MPLab cpp module: docker failed to start compile container"
+            err_text or out_text or "MPLab cpp module: docker failed to start compile container"
         )
     if timed_out or code == 124:
         return _response(
@@ -175,7 +182,7 @@ def _run(workdir, stdin_data):
     if (
         code == 125
         and ("docker:" in err_text.lower() or "cannot connect to the docker daemon" in err_text.lower())
-    ) or code < 0:
+    ) or (code is not None and code < 0):
         return _internal_error(err_text or "MPLab cpp module: docker failed to run container")
     if code == 0:
         return _response("success", out_text, err_text, 0, elapsed_ms)
