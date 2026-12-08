@@ -2,13 +2,15 @@
 
 Five short Go programs, each showing one programming-language concept from the course. Every file is a complete program that runs in MPLab: select **Go**, paste the file, type the input (if any) in the Input box, and click **Run**.
 
-## Examples
+## Example Programs
 
-| Program | Concept | Input | Expected output |
-| --- | --- | --- | --- |
-| `01_[NAME].go` | [CONCEPT, e.g. static typing and type checking] | [INPUT or –] | [EXPECTED OUTPUT] |
-| `02_[NAME].go` | [CONCEPT, e.g. scope and binding] | [INPUT or –] | [EXPECTED OUTPUT] |
-| `03_[NAME].go` | [CONCEPT, e.g. parameter passing] | [INPUT or –] | [EXPECTED OUTPUT] |
+Run any example from the `languages/go` directory using `go run examples/<filename>.go`.
+
+| File | Programming Language Concepts Demonstrated |
+| :--- | :--- |
+| `examples/01_types_type_checking.go` | Basic data types (`int`, `float64`, `bool`, `string`), zero values, type inference (`:=`), composite types (slices, structs), and Go's strict static type checking requiring explicit conversion |
+| `examples/02_scope_binding.go` | Package, function, and block-level variable scope, variable shadowing, and static (lexical) scoping |
+| `examples/03_parameter_passing.go` | Pass-by-value semantics (copying arguments) versus passing pointers (`*T` / `&x`) to mutate the caller's variable |
 | `04_interfaces.go` | Interfaces, implicit satisfaction, composition, dynamic dispatch | – | Areas `12.00`, `3.14`, `4.00`; `Total area of all shapes = 19.14` |
 | `05_goroutines_channels.go` | Goroutines and channels | `5` (optional, 1–20) | Squares of 1–5; `Sum of squares = 55` |
 
