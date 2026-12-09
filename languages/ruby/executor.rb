@@ -11,7 +11,7 @@ require "securerandom"
 OUTPUT_LIMIT = 64 * 1024
 COMPILE_TIMEOUT = 10
 RUN_TIMEOUT = 5
-DOCKER_IMAGE = "mplab-ruby:3.4"
+DOCKER_IMAGE = "ruby:3.4-slim"
 
 def create_response(status, stdout = "", stderr = "",
                     exit_code = nil, execution_time_ms = nil)

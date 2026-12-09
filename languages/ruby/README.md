@@ -24,13 +24,13 @@ Clone the MPLab repository:
 git clone https://github.com/lollookka/MPLab.git
 cd MPLab
 
-Build the Ruby Docker image:
+Pull the official Ruby Docker image:
 
-docker build -t mplab-ruby:3.4 ./languages/ruby
+docker pull ruby:3.4-slim
 
 Verify the image:
 
-docker run --rm mplab-ruby:3.4
+docker run --rm ruby:3.4-slim ruby --version
 
 4. How the Module Works
 
