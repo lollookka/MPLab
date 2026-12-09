@@ -56,7 +56,7 @@ def _clip(data):
 def _docker_cmd(name, workdir, writable, limit_s, inner_cmd):
     mount = f"{workdir}:/code" + ("" if writable else ":ro")
     return [
-        "docker", "run", "--rm", "-i",
+        "docker", "run", "--rm", "-i", "--pull=never",
         "--name", name,
         "--network", "none",
         "--memory=256m",

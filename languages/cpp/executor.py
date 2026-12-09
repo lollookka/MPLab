@@ -40,6 +40,28 @@ import time
 import uuid
 
 DOCKER_IMAGE = "gcc:13"
+# Shared by the c, go, javascript and prolog modules: their `execute` scripts
+# call this file with their language name. image, source file, compile step
+# (None = interpreted, no check), run step, extra env.
+LANGS = {
+    "cpp": (DOCKER_IMAGE, "main.cpp", ["g++", "main.cpp", "-o", "prog"], ["./prog"], []),
+    "c": ("gcc:13", "main.c", ["gcc", "main.c", "-o", "prog", "-lm"], ["./prog"], []),
+    "go": (
+        "golang:1.23-alpine", "main.go",
+        ["go", "build", "-o", "prog", "main.go"], ["./prog"],
+        ["GOCACHE=/tmp/gocache", "GOPATH=/tmp/go", "HOME=/tmp", "CGO_ENABLED=0",
+         "GOTOOLCHAIN=local"],
+    ),
+    "javascript": ("node:22-alpine", "main.js", ["node", "--check", "main.js"], ["node", "main.js"], []),
+    # shortcut: the check only parses terms, so programs that declare op/3 operators may fail it; switch to a load check if that bites.
+    "prolog": (
+        "swipl:9", "main.pl",
+        ["swipl", "-q", "-g",
+         "open('main.pl',read,S),repeat,read_term(S,T,[]),T==end_of_file,!,halt", "-t", "halt(1)"],
+        ["swipl", "-q", "-g", "main", "-t", "halt", "main.pl"],
+        ["HOME=/tmp"],
+    ),
+}
 OUTPUT_LIMIT_BYTES = 64 * 1024
 COMPILE_LIMIT_S = 10
 RUN_LIMIT_S = 5
@@ -72,10 +94,10 @@ def _is_wsl_docker_stub(code, out_text, err_text):
     return code == 1 and not err_text and out_text.startswith(WSL_DOCKER_STUB_PREFIX)
 
 
-def _docker_cmd(name, workdir, writable, limit_s, inner_cmd):
+def _docker_cmd(name, workdir, writable, limit_s, inner_cmd, image=DOCKER_IMAGE, env=()):
     mount = f"{workdir}:/code" + ("" if writable else ":ro")
     return [
-        "docker", "run", "--rm", "-i",
+        "docker", "run", "--rm", "-i", "--pull=never",
         "--name", name,
         "--network", "none",
         "--memory=256m",
@@ -90,7 +112,8 @@ def _docker_cmd(name, workdir, writable, limit_s, inner_cmd):
         "--user", f"{os.getuid()}:{os.getgid()}",
         "-v", mount,
         "-w", "/code",
-        DOCKER_IMAGE,
+        *[a for e in env for a in ("-e", e)],
+        image,
         "timeout", "--kill-after=1", str(limit_s),
         *inner_cmd,
     ]
@@ -144,10 +167,13 @@ def _run_container(name, cmd, stdin_bytes, host_timeout_s):
     return timed_out, (None if timed_out else proc.returncode), out, err, elapsed_ms
 
 
-def _compile(workdir):
-    """Compile main.cpp inside Docker. Returns None on success, else response."""
-    name = f"mplab-cpp-compile-{uuid.uuid4().hex[:12]}"
-    cmd = _docker_cmd(name, workdir, True, COMPILE_LIMIT_S, ["g++", "main.cpp", "-o", "prog"])
+def _compile(workdir, lang="cpp"):
+    """Compile/check the source inside Docker. Returns None on success, else response."""
+    image, _, compile_cmd, _, env = LANGS[lang]
+    if compile_cmd is None:
+        return None
+    name = f"mplab-{lang}-compile-{uuid.uuid4().hex[:12]}"
+    cmd = _docker_cmd(name, workdir, True, COMPILE_LIMIT_S, compile_cmd, image, env)
     timed_out, code, out, err, _ = _run_container(
         name, cmd, None, COMPILE_LIMIT_S + HOST_TIMEOUT_GRACE_S
     )
@@ -156,7 +182,7 @@ def _compile(workdir):
     out_text, err_text = _clip(out or b""), _clip(err or b"")
     if code == 125 or (code is not None and code < 0) or _is_wsl_docker_stub(code, out_text, err_text):
         return _internal_error(
-            err_text or out_text or "MPLab cpp module: docker failed to start compile container"
+            err_text or out_text or f"MPLab {lang} module: docker failed to start compile container"
         )
     if timed_out or code == 124:
         return _response(
@@ -169,10 +195,11 @@ def _compile(workdir):
     )
 
 
-def _run(workdir, stdin_data):
-    """Run ./prog inside Docker with /code mounted read-only."""
-    name = f"mplab-cpp-run-{uuid.uuid4().hex[:12]}"
-    cmd = _docker_cmd(name, workdir, False, RUN_LIMIT_S, ["./prog"])
+def _run(workdir, stdin_data, lang="cpp"):
+    """Run the program inside Docker with /code mounted read-only."""
+    image, _, _, run_cmd, env = LANGS[lang]
+    name = f"mplab-{lang}-run-{uuid.uuid4().hex[:12]}"
+    cmd = _docker_cmd(name, workdir, False, RUN_LIMIT_S, run_cmd, image, env)
     timed_out, code, out, err, elapsed_ms = _run_container(
         name, cmd, stdin_data.encode("utf-8"), RUN_LIMIT_S + HOST_TIMEOUT_GRACE_S
     )
@@ -183,7 +210,7 @@ def _run(workdir, stdin_data):
         code == 125
         and ("docker:" in err_text.lower() or "cannot connect to the docker daemon" in err_text.lower())
     ) or (code is not None and code < 0):
-        return _internal_error(err_text or "MPLab cpp module: docker failed to run container")
+        return _internal_error(err_text or f"MPLab {lang} module: docker failed to run container")
     if code == 0:
         return _response("success", out_text, err_text, 0, elapsed_ms)
     if code > 128:
@@ -195,7 +222,7 @@ def _run(workdir, stdin_data):
     return _response("runtime_error", out_text, err_text, code, elapsed_ms)
 
 
-def execute(request):
+def execute(request, lang="cpp"):
     if (
         not isinstance(request, dict)
         or not isinstance(request.get("language"), str)
@@ -203,35 +230,35 @@ def execute(request):
         or not isinstance(request.get("stdin", ""), str)
     ):
         return _internal_error(MALFORMED_STDERR)
-    if request["language"] != "cpp":
+    if request["language"] != lang:
         return _response("unsupported_language")
 
-    workdir = tempfile.mkdtemp(prefix="mplab-cpp-")
+    workdir = tempfile.mkdtemp(prefix=f"mplab-{lang}-")
     try:
-        with open(os.path.join(workdir, "main.cpp"), "wb") as f:
+        with open(os.path.join(workdir, LANGS[lang][1]), "wb") as f:
             f.write(request["source_code"].encode("utf-8"))
-        err_resp = _compile(workdir)
+        err_resp = _compile(workdir, lang)
         if err_resp is not None:
             return err_resp
-        return _run(workdir, request.get("stdin", ""))
+        return _run(workdir, request.get("stdin", ""), lang)
     except FileNotFoundError:
-        return _internal_error("MPLab cpp module: docker not found")
+        return _internal_error(f"MPLab {lang} module: docker not found")
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-def main():
+def main(lang="cpp"):
     try:
         request = json.loads(sys.stdin.buffer.read())
     except Exception:
         request = None
     try:
-        response = execute(request)
+        response = execute(request, lang)
     except Exception as exc:  # never leak a traceback into a response
-        response = _internal_error("MPLab cpp module: %s" % (exc,))
+        response = _internal_error("MPLab %s module: %s" % (lang, exc))
     sys.stdout.buffer.write((json.dumps(response) + "\n").encode("utf-8"))
     sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else "cpp")

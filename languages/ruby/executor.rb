@@ -26,7 +26,7 @@ end
 
 def docker_command(file_path, container_name, *ruby_args)
  [
-  "docker", "run", "--rm", "-i",
+  "docker", "run", "--rm", "-i", "--pull=never",
   "--name", container_name,
     "--network", "none",
     "--memory=256m",
@@ -174,6 +174,9 @@ def execute_request(request)
           compile_name
         )
 
+      # 125 = docker itself failed (no image, daemon down), not the user's code.
+      return create_response("internal_error", "", syntax_stderr) if syntax_status&.exitstatus == 125
+
       if compile_timeout || !syntax_status&.success?
         return create_response(
           "compile_error",
@@ -204,6 +207,8 @@ def execute_request(request)
           "timeout", stdout, stderr, nil, RUN_TIMEOUT * 1000
         )
       end
+
+      return create_response("internal_error", "", stderr) if status&.exitstatus == 125 && stderr.start_with?("docker:")
 
       if status&.success?
         create_response("success", stdout, stderr, 0, elapsed)
