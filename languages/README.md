@@ -46,11 +46,13 @@ How results are reported:
 ## Install
 
 ```bash
-docker pull gcc:13 eclipse-temurin:21-jdk python:3.13-slim node:22-alpine golang:1.23-alpine \
-  ruby:3.4-slim php:8.3-cli-alpine haskell:9.6.7-slim-bullseye swipl:stable
+for i in gcc:13 eclipse-temurin:21-jdk python:3.13-slim node:22-alpine golang:1.23-alpine \
+         ruby:3.4-slim php:8.3-cli-alpine haskell:9.6.7-slim-bullseye swipl:stable; do
+  docker pull "$i"
+done
 python3 tests/smoke_all_languages.py              # all languages: echo, syntax error, crash
 python3 tests/smoke_all_languages.py ruby go      # just some of them
 printf '%s' '{"language":"ruby","source_code":"puts 10 + 20","stdin":""}' | languages/ruby/execute
 ```
 
-`docker pull` takes one image at a time on older Docker versions. Loop over the names if yours does.
+`docker pull` takes exactly one image per call, so the loop is needed.
