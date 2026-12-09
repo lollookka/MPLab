@@ -10,11 +10,11 @@
 2. A syntax error, which must give `compile_error` with diagnostics and `exit_code: null`.
 3. A program that fails at runtime, which must give `runtime_error` with a non-zero `exit_code`.
 
-It needs Docker and the images listed in [languages/README.md](../languages/README.md#install).
+It needs Docker and the official images in the `LANGS` table of [languages/executor.py](../languages/executor.py).
 
 ```bash
 python3 tests/smoke_all_languages.py              # every language
 python3 tests/smoke_all_languages.py ruby php     # selected languages
 ```
 
-The C++ module's unit tests cover the shared runner itself (Docker flags, timeouts, signal deaths, malformed requests): `cd languages/cpp && python3 -m unittest tests.test_cpp_module`.
+`test_executor.py` unit-tests the shared runner itself (Docker flags, timeouts, signal deaths, malformed requests), using C++: `python3 tests/test_executor.py`.

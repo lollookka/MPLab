@@ -163,10 +163,10 @@ The handler takes the body as raw bytes and parses it itself, rather than using 
 
 This is what every `languages/<language>/` module must do to plug in.
 
-1. **Entry point.** The module has an executable file at `languages/<language>/execute`, committed with the execute bit set (`git add --chmod=+x languages/<language>/execute` works from any OS). Every current module uses the same launcher for the shared Docker sandbox runner ([languages/README.md](../languages/README.md)):
+1. **Entry point.** The module has an executable file at `languages/<language>/execute`, committed with the execute bit set (`git add --chmod=+x languages/<language>/execute` works from any OS). Every current module uses the same launcher for the shared Docker sandbox runner ([languages/executor.py](../languages/executor.py)):
    ```sh
    #!/bin/sh
-   exec python3 "$(dirname "$0")/../cpp/executor.py" <language>
+   exec python3 "$(dirname "$0")/../executor.py" <language>
    ```
    It can equally be a compiled binary or a script in any language with a shebang.
 2. **Input.** One JSON object arrives on stdin, then EOF: `{"language": "<its own value>", "source_code": "...", "stdin": "..."}`. All three fields are always present and are strings. The working directory is the repo root.
@@ -175,7 +175,7 @@ This is what every `languages/<language>/` module must do to plug in.
 5. **Limits.** The module enforces every API_SPEC §4 limit inside its sandbox and answers within 30 s in total. Past 30 s the controller kills it and reports `internal_error`.
 6. **Concurrency.** Many copies run at the same time, so the module uses unique temp files and container names. Container names start with `mplab-` (the shared runner uses `mplab-<language>-compile-…` and `mplab-<language>-run-…`).
 7. **Clean up.** The module leaves no files, containers or state behind and writes nothing into the repo.
-8. **Host requirements.** The module README lists what the VM needs to run the executor itself, such as Ruby for Group 7's script, plus the Docker image tag and its build command.
+8. **Host requirements.** The VM needs Python 3 and Docker, plus the official image for each language in the `LANGS` table of `languages/executor.py`.
 
 ### 5.5 The one table in the code
 

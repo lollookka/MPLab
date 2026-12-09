@@ -1,16 +1,17 @@
-"""MPLab C++ execution module (Group 2), also the shared sandbox runner.
+"""MPLab shared execution runner: every language module uses it.
 
-Every languages/<lang>/execute calls this file with its language name; the
-LANGS table below holds each language's official image and commands
-(languages/README.md). The C++-specific notes below apply to all of them.
+Each languages/<lang>/execute is the same launcher:
+    exec python3 "$(dirname "$0")/../executor.py" <lang>
+It reads ONE JSON request ``{language, source_code, stdin}`` from stdin, checks
+or compiles the source and runs it in throwaway official Docker images (the
+LANGS table below), and writes exactly ONE JSON response ``{status, stdout,
+stderr, exit_code, execution_time_ms}`` (API_SPEC §2/§3) to stdout, then exits
+0. The runner's own diagnostics go to stderr, never to stdout.
 
-The whole module in one file. It reads ONE JSON request
-``{language, source_code, stdin}`` from stdin (the controller pipes it
-through ``languages/cpp/execute``, controller/DESIGN.md §5.4), compiles the
-source with ``g++`` and runs the binary inside throwaway ``gcc:13`` Docker
-containers, and writes exactly ONE JSON response ``{status, stdout, stderr,
-exit_code, execution_time_ms}`` (API_SPEC §2/§3) to stdout, then exits 0. The
-module's own diagnostics go to stderr (DESIGN.md §5.7), never to stdout.
+Install: docker pull every image in LANGS. Test: python3 tests/test_executor.py
+and python3 tests/smoke_all_languages.py. Java files are named after the first
+public class; Prolog programs must define main/0; Go compiles share a host
+build cache so only the first build after a reboot is slow (~9 s).
 
 Statuses (API_SPEC §3): ``success``, ``compile_error``, ``runtime_error``,
 ``timeout``, ``unsupported_language``, ``internal_error``.
@@ -23,10 +24,10 @@ run timeout reports ``exit_code = null`` and ``execution_time_ms = 5000``.
 Output (stdout and stderr) is truncated to 64 KB and decoded as UTF-8 with
 errors replaced.
 
-Sandbox: each request uses one temp directory (prefix ``mplab-cpp-``,
-removed afterwards) and two isolated ``gcc:13`` containers named
-``mplab-cpp-compile-<hex>`` (``/code`` mounted read-write, 10 s limit) and
-``mplab-cpp-run-<hex>`` (``/code`` mounted read-only, 5 s limit), with
+Sandbox: each request uses one temp directory (prefix ``mplab-<lang>-``,
+removed afterwards) and two isolated containers named
+``mplab-<lang>-compile-<hex>`` (``/code`` mounted read-write, 10 s limit) and
+``mplab-<lang>-run-<hex>`` (``/code`` mounted read-only, 5 s limit), with
 ``--network none``, ``--memory=256m --memory-swap=256m``, ``--cpus=1``,
 ``--pids-limit=64``, ``--read-only``, ``--tmpfs /tmp``, ``--cap-drop=ALL``,
 ``--security-opt=no-new-privileges``, and ``--user uid:gid``. On a host-side

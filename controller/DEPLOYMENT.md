@@ -8,8 +8,8 @@ Architecture rationale lives in [DESIGN.md](DESIGN.md) §7. Keep VM hostnames, I
 
 - **OS:** POSIX Linux VM (Ubuntu/Debian recommended) with an unprivileged service user (e.g., `mplab`).
 - **Rust toolchain (user-level, no root needed):** install via `rustup` as the `mplab` user, or build a static binary elsewhere (`cargo build --release --locked --target x86_64-unknown-linux-musl`) and copy `controller/target/x86_64-unknown-linux-musl/release/mplab-controller` to `/srv/mplab/controller/target/release/mplab-controller` (matching `ExecStart` in Section 3).
-- **Docker:** standard (rootful) Docker is recommended for the shared sandbox runner every language uses (`languages/cpp/executor.py` runs containers with `--user "$(id -u):$(id -g)"`). Under rootless Docker, non-zero container UIDs map to subordinate host UIDs that cannot read `mplab`'s `0700` `mkdtemp` folder; if Faculty IT requires rootless Docker, change the shared runner to `--user 0:0` (where container root maps to `mplab`).
-- **Python 3 + language images:** Python 3 on `PATH` and the official images listed in [languages/README.md](../languages/README.md#install):
+- **Docker:** standard (rootful) Docker is recommended for the shared sandbox runner every language uses (`languages/executor.py` runs containers with `--user "$(id -u):$(id -g)"`). Under rootless Docker, non-zero container UIDs map to subordinate host UIDs that cannot read `mplab`'s `0700` `mkdtemp` folder; if Faculty IT requires rootless Docker, change the shared runner to `--user 0:0` (where container root maps to `mplab`).
+- **Python 3 + language images:** Python 3 on `PATH` and the official images in the `LANGS` table of [languages/executor.py](../languages/executor.py):
   ```bash
   for i in gcc:13 eclipse-temurin:21-jdk python:3.13-slim node:22-alpine golang:1.23-alpine ruby:3.4-slim php:8.3-cli-alpine haskell:9.6.7-slim-bullseye swipl:stable; do docker pull "$i"; done
   python3 tests/smoke_all_languages.py

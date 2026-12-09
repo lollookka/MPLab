@@ -1,10 +1,10 @@
-"""Tests for the MPLab C++ execution module (Group 2).
+"""Tests for the shared execution runner (languages/executor.py), using C++.
 
 Stdlib unittest only. Contract and mocked Docker unit tests always run;
 end-to-end tests skip with a clear reason when Docker or ``gcc:13`` is
 unavailable. Run from the repo root:
 
-    python3 -m unittest discover -s languages/cpp/tests -v
+    python3 tests/test_executor.py -v
 """
 
 import json
@@ -15,13 +15,12 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-CPP_DIR = os.path.abspath(os.path.join(HERE, ".."))
-REPO_ROOT = os.path.abspath(os.path.join(CPP_DIR, "..", ".."))
-EXECUTOR = os.path.join(CPP_DIR, "executor.py")
-LAUNCHER = os.path.join(CPP_DIR, "execute")
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LANGUAGES_DIR = os.path.join(REPO_ROOT, "languages")
+EXECUTOR = os.path.join(LANGUAGES_DIR, "executor.py")
+LAUNCHER = os.path.join(LANGUAGES_DIR, "cpp", "execute")
 
-sys.path.insert(0, CPP_DIR)
+sys.path.insert(0, LANGUAGES_DIR)
 import executor  # noqa: E402
 
 HELLO_SOURCE = '#include <iostream>\nint main(){ std::cout << "Hello, MPLab!"; }'
