@@ -1,2 +1,2 @@
 #!/bin/sh
-node languages/javascript/executor.js
+exec node "$(dirname "$0")/executor.js"
