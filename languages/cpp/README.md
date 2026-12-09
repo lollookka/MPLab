@@ -1,5 +1,7 @@
 # C++ Module
 
+> `executor.py` is also the shared Docker sandbox runner every MPLab language uses. See [languages/README.md](../README.md).
+
 **Owner:** Group 2
 
 **Compiler / interpreter:** G++

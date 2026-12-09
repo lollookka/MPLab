@@ -152,7 +152,7 @@ class DockerUnitTests(unittest.TestCase):
             ]:
                 self.assertIn(flag, cmd)
             idx = cmd.index("gcc:13")
-            self.assertEqual(cmd[idx + 1 :], ["timeout", "--kill-after=1", limit, *inner])
+            self.assertEqual(cmd[idx + 1 :], ["timeout", "-k", "1", limit, *inner])
 
     def test_run_exit_code_mappings(self):
         cases = [

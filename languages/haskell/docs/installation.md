@@ -24,25 +24,24 @@ For the local experiment, a separate Colima profile was used, without switching 
 From the repository root:
 
 ```sh
-docker build -t mplab-haskell-toolchain:9.6.7 \
-  languages/haskell/toolchain
+docker pull haskell:9.6.7-slim-bullseye
 
 docker run --rm --network none \
-  mplab-haskell-toolchain:9.6.7 ghc --version
+  haskell:9.6.7-slim-bullseye ghc --version
 
 docker run --rm --network none \
-  mplab-haskell-toolchain:9.6.7 ghci --version
+  haskell:9.6.7-slim-bullseye ghci --version
 
 languages/haskell/toolchain/check-toolchain.sh > task-b-results.txt 2>&1
 ```
 
 Read the final `RESULT` line and check that the launcher itself exits zero. An intentionally failing sample is a passed test only when it fails in the expected phase with a diagnostic. A timeout or container failure is not acceptable evidence of a language error.
 
-The Dockerfile pins a compiler-version tag. The evidence records the resolved base-image digest and local image ID, because version tags can be republished. For a byte-identical rerun, use the captured digest as the base reference after confirming support for the deployment architecture. The local ARM64 result does not verify the x86-64 build; rerun on that architecture if used by the faculty VM.
+The official `haskell:9.6.7-slim-bullseye` image pins a compiler-version tag, with no custom build. The evidence (recorded with an earlier custom wrapper image) records the resolved base-image digest and local image ID, because version tags can be republished. For a byte-identical rerun, use the captured digest as the base reference after confirming support for the deployment architecture. The local ARM64 result does not verify the x86-64 build; rerun on that architecture if used by the faculty VM.
 
 ## Configuration
 
-The toolchain image uses unprivileged UID/GID `65534:65534`. Its compiler commands are on PATH. The verification launcher disables network access, mounts the supplied fixtures read-only, drops capabilities and uses a read-only root filesystem. Temporary source copies and build products are stored in a disposable `/tmp` tmpfs. It applies a 256 MiB memory limit, no extra swap, one CPU and a 64-process limit.
+The verification launcher runs the official image as unprivileged UID/GID `65534:65534`. Its compiler commands are on PATH. The verification launcher disables network access, mounts the supplied fixtures read-only, drops capabilities and uses a read-only root filesystem. Temporary source copies and build products are stored in a disposable `/tmp` tmpfs. It applies a 256 MiB memory limit, no extra swap, one CPU and a 64-process limit.
 
 Each compilation has a 10-second wall-clock limit. Each compiled program run has a separate 5-second limit. The launcher removes its named container when it finishes or receives an interrupt. It does not write compiler outputs into the repository. These controls are appropriate for these fixed, trusted fixtures; this script is not a public submission executor and does not implement output truncation or the complete sandbox/API service.
 
@@ -54,9 +53,10 @@ Open a shell with the fixtures available read-only:
 docker run --rm -it --network none --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
   --memory 256m --memory-swap 256m --cpus 1 --pids-limit 64 \
+  --user 65534:65534 --workdir /tmp --env HOME=/tmp \
   --tmpfs /tmp:rw,exec,nosuid,nodev,size=128m \
   --mount "type=bind,src=$PWD/languages/haskell/toolchain,dst=/src,readonly" \
-  mplab-haskell-toolchain:9.6.7 sh
+  haskell:9.6.7-slim-bullseye sh
 ```
 
 Inside that shell:

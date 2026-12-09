@@ -2,32 +2,19 @@
 
 **Owner:** Group 7
 
-## Overview
+## All-language smoke test
 
-This directory contains automated tests for the MPLab execution modules.
+`smoke_all_languages.py` sends three requests to every `languages/<language>/execute` module:
 
-## Ruby Executor Tests
+1. An echo program with stdin, which must give `success` with the right `stdout`.
+2. A syntax error, which must give `compile_error` with diagnostics and `exit_code: null`.
+3. A program that fails at runtime, which must give `runtime_error` with a non-zero `exit_code`.
 
-The Ruby executor is tested using Ruby's Minitest framework.
-
-Test file:
-- `ruby_executor_test.rb`
-
-## Test Coverage
-
-The following scenarios are tested:
-
-1. Normal Ruby program execution
-2. Runtime error handling
-3. Syntax error handling
-4. Standard input handling
-5. Unsupported language handling
-6. Execution timeout handling
-7. Output size limitation
-
-## Running Tests
-
-Run the following command from the project root:
+It needs Docker and the images listed in [languages/README.md](../languages/README.md#install).
 
 ```bash
-ruby tests/ruby_executor_test.rb
+python3 tests/smoke_all_languages.py              # every language
+python3 tests/smoke_all_languages.py ruby php     # selected languages
+```
+
+The C++ module's unit tests cover the shared runner itself (Docker flags, timeouts, signal deaths, malformed requests): `cd languages/cpp && python3 -m unittest tests.test_cpp_module`.

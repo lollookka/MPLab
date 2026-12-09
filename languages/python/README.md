@@ -49,8 +49,6 @@ The initial folders and files have been created in the `group4/python-executor` 
 languages/python/
 ├── README.md
 ├── execute
-├── executor.py
-├── result_handler.py
 ├── docs/
 │   ├── investigation.md
 │   └── installation.md
@@ -61,8 +59,7 @@ languages/python/
 │   ├── 04_parameter_passing.py
 │   └── 05_recursion.py
 └── tests/
-    ├── integration_plan.md
-    └── test_python_module.py
+    └── integration_plan.md
 ```
 
 ### File Responsibilities
@@ -71,13 +68,10 @@ languages/python/
 |---|---|---|
 | `README.md` | Module documentation | Shaif |
 | `execute` | Executable launcher for Group 2's controller | Maredu |
-| `executor.py` | Python interpreter execution and standard input handling | Maredu |
-| `result_handler.py` | Standard output, standard error and execution status handling | Sanchay |
 | `docs/investigation.md` | Python language investigation (Task A) | Keertti |
 | `docs/installation.md` | CPython installation and verification (Task B) | Maredu |
 | `examples/` | Five Python programming demonstrations (Task D) | Yashveena |
 | `tests/integration_plan.md` | Integration plan (Task E) | Shaif |
-| `tests/test_python_module.py` | Python module testing (Task E) | Yashveena and Shaif |
 
 **Note:** Some files may currently contain placeholder content. File creation does not indicate completed implementation.
 
@@ -158,21 +152,18 @@ The executable permission can be set through Git using:
 git add --chmod=+x languages/python/execute
 ```
 
-### 5.3 Planned Implementation Files
+### 5.3 How it runs
 
-**`execute`**
+`execute` runs the shared Docker sandbox runner, the same one every MPLab language uses. See [languages/README.md](../README.md) for the sandbox, limits, status mapping and install steps.
 
-The executable launcher used by Group 2's controller to start the Python module.
+- Image: `python:3.13-slim` (official, no custom build)
+- Check (10 s, failure is `compile_error`): `python -m py_compile main.py`
+- Run (5 s): `python -I main.py`
 
-**`executor.py`**
-
-Handles request processing, Python interpreter execution, standard input and approved sandbox integration.
-
-**`result_handler.py`**
-
-Handles captured output, execution status classification and JSON response formatting.
-
-These files will be implemented and integrated by Maredu and Sanchay.
+```bash
+docker pull python:3.13-slim
+python3 tests/smoke_all_languages.py python
+```
 
 ## 6. API Request Format
 
@@ -429,7 +420,7 @@ The tests must be executed and recorded before the implementation can be conside
 **Files:**
 
 - `tests/integration_plan.md`
-- `tests/test_python_module.py`
+- `../../tests/smoke_all_languages.py`
 
 **Status:** Integration testing pending.
 

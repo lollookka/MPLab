@@ -1,2 +1,3 @@
 #!/bin/sh
-exec ruby "$(dirname "$0")/executor.rb"
+# Every module uses the shared Docker sandbox runner (languages/cpp/executor.py, LANGS table).
+exec python3 "$(dirname "$0")/../cpp/executor.py" ruby

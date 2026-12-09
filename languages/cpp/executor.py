@@ -1,4 +1,8 @@
-"""MPLab C++ execution module (Group 2).
+"""MPLab C++ execution module (Group 2), also the shared sandbox runner.
+
+Every languages/<lang>/execute calls this file with its language name; the
+LANGS table below holds each language's official image and commands
+(languages/README.md). The C++-specific notes below apply to all of them.
 
 The whole module in one file. It reads ONE JSON request
 ``{language, source_code, stdin}`` from stdin (the controller pipes it
@@ -31,6 +35,7 @@ timeout, ``docker kill`` terminates the container. Python 3 stdlib only.
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -40,33 +45,56 @@ import time
 import uuid
 
 DOCKER_IMAGE = "gcc:13"
-# Shared by the c, go, javascript and prolog modules: their `execute` scripts
-# call this file with their language name. image, source file, compile step
-# (None = interpreted, no check), run step, extra env.
+# One row per language, used by every module's `execute` launcher. Official
+# Docker Hub images only. Columns: image, source file, compile/check step
+# (None = no check), run step, extra env. "{main}" is the Java public class.
+JVM = ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xshare:off"]
 LANGS = {
-    "cpp": (DOCKER_IMAGE, "main.cpp", ["g++", "main.cpp", "-o", "prog"], ["./prog"], []),
     "c": ("gcc:13", "main.c", ["gcc", "main.c", "-o", "prog", "-lm"], ["./prog"], []),
+    "cpp": (DOCKER_IMAGE, "main.cpp", ["g++", "main.cpp", "-o", "prog"], ["./prog"], []),
+    "java": (
+        "eclipse-temurin:21-jdk", "{main}.java",
+        ["javac", *("-J" + f for f in JVM), "-d", ".", "{main}.java"],
+        ["java", *JVM, "-cp", ".", "{main}"],
+        ["HOME=/tmp"],
+    ),
+    "python": ("python:3.13-slim", "main.py", ["python", "-m", "py_compile", "main.py"],
+               ["python", "-I", "main.py"], ["PYTHONDONTWRITEBYTECODE=1"]),
+    "javascript": ("node:22-alpine", "main.js", ["node", "--check", "main.js"], ["node", "main.js"], []),
     "go": (
         "golang:1.23-alpine", "main.go",
         ["go", "build", "-o", "prog", "main.go"], ["./prog"],
-        ["GOCACHE=/tmp/gocache", "GOPATH=/tmp/go", "HOME=/tmp", "CGO_ENABLED=0",
-         "GOTOOLCHAIN=local"],
+        ["GOCACHE=/tmp/gocache", "GOPATH=/tmp/go", "HOME=/tmp", "CGO_ENABLED=0", "GOTOOLCHAIN=local"],
     ),
-    "javascript": ("node:22-alpine", "main.js", ["node", "--check", "main.js"], ["node", "main.js"], []),
+    "ruby": ("ruby:3.4-slim", "main.rb", ["ruby", "-c", "main.rb"], ["ruby", "main.rb"], []),
+    "php": ("php:8.3-cli-alpine", "main.php", ["php", "-d", "display_errors=stderr", "-l", "main.php"],
+            ["php", "-d", "display_errors=stderr", "main.php"], []),
+    "haskell": ("haskell:9.6.7-slim-bullseye", "main.hs", ["ghc", "-O0", "-o", "prog", "main.hs"],
+                ["./prog"], ["HOME=/tmp"]),
     # shortcut: the check only parses terms, so programs that declare op/3 operators may fail it; switch to a load check if that bites.
     "prolog": (
-        "swipl:9", "main.pl",
+        "swipl:stable", "main.pl",
         ["swipl", "-q", "-g",
          "open('main.pl',read,S),repeat,read_term(S,T,[]),T==end_of_file,!,halt", "-t", "halt(1)"],
         ["swipl", "-q", "-g", "main", "-t", "halt", "main.pl"],
         ["HOME=/tmp"],
     ),
 }
+JAVA_PUBLIC_CLASS = re.compile(r"\bpublic\s+(?:(?:final|abstract)\s+)*class\s+([A-Za-z_$][\w$]*)")
+
+
+def _spec(lang, source):
+    """The LANGS row with {main} filled in (Java needs the file named after its public class)."""
+    m = JAVA_PUBLIC_CLASS.search(source) if lang == "java" else None
+    main_name = m.group(1) if m else "Main"
+    fill = lambda v: v.replace("{main}", main_name) if isinstance(v, str) else v
+    image, filename, compile_cmd, run_cmd, env = LANGS[lang]
+    return (image, fill(filename), compile_cmd and [fill(a) for a in compile_cmd],
+            [fill(a) for a in run_cmd], env)
 OUTPUT_LIMIT_BYTES = 64 * 1024
 COMPILE_LIMIT_S = 10
 RUN_LIMIT_S = 5
 HOST_TIMEOUT_GRACE_S = 5.0
-MALFORMED_STDERR = "MPLab cpp module: malformed request envelope"
 
 
 def _response(status, stdout="", stderr="", exit_code=None, execution_time_ms=None):
@@ -94,7 +122,7 @@ def _is_wsl_docker_stub(code, out_text, err_text):
     return code == 1 and not err_text and out_text.startswith(WSL_DOCKER_STUB_PREFIX)
 
 
-def _docker_cmd(name, workdir, writable, limit_s, inner_cmd, image=DOCKER_IMAGE, env=()):
+def _docker_cmd(name, workdir, writable, limit_s, inner_cmd, image=DOCKER_IMAGE, env=(), mounts=()):
     mount = f"{workdir}:/code" + ("" if writable else ":ro")
     return [
         "docker", "run", "--rm", "-i", "--pull=never",
@@ -111,10 +139,11 @@ def _docker_cmd(name, workdir, writable, limit_s, inner_cmd, image=DOCKER_IMAGE,
         "--security-opt=no-new-privileges",
         "--user", f"{os.getuid()}:{os.getgid()}",
         "-v", mount,
+        *[a for m in mounts for a in ("-v", m)],
         "-w", "/code",
         *[a for e in env for a in ("-e", e)],
         image,
-        "timeout", "--kill-after=1", str(limit_s),
+        "timeout", "-k", "1", str(limit_s),
         *inner_cmd,
     ]
 
@@ -167,13 +196,24 @@ def _run_container(name, cmd, stdin_bytes, host_timeout_s):
     return timed_out, (None if timed_out else proc.returncode), out, err, elapsed_ms
 
 
-def _compile(workdir, lang="cpp"):
+def _compile_mounts(lang):
+    """Go rebuilds the standard library from scratch (~9 s) without a cache, so
+    compiles share one host build cache. Only the Go toolchain writes it: a
+    compile never runs user code (no cgo, no go:generate in `go build`)."""
+    if lang != "go":
+        return []
+    cache = os.path.join(tempfile.gettempdir(), f"mplab-go-cache-{os.getuid()}")
+    os.makedirs(cache, mode=0o700, exist_ok=True)
+    return [f"{cache}:/tmp/gocache"]
+
+
+def _compile(workdir, lang="cpp", spec=None):
     """Compile/check the source inside Docker. Returns None on success, else response."""
-    image, _, compile_cmd, _, env = LANGS[lang]
+    image, _, compile_cmd, _, env = spec or LANGS[lang]
     if compile_cmd is None:
         return None
     name = f"mplab-{lang}-compile-{uuid.uuid4().hex[:12]}"
-    cmd = _docker_cmd(name, workdir, True, COMPILE_LIMIT_S, compile_cmd, image, env)
+    cmd = _docker_cmd(name, workdir, True, COMPILE_LIMIT_S, compile_cmd, image, env, _compile_mounts(lang))
     timed_out, code, out, err, _ = _run_container(
         name, cmd, None, COMPILE_LIMIT_S + HOST_TIMEOUT_GRACE_S
     )
@@ -191,13 +231,13 @@ def _compile(workdir, lang="cpp"):
         )
     return _response(
         "compile_error",
-        stderr=err_text or f"compilation failed (exit code {code})",
+        stderr=err_text or out_text or f"compilation failed (exit code {code})",
     )
 
 
-def _run(workdir, stdin_data, lang="cpp"):
+def _run(workdir, stdin_data, lang="cpp", spec=None):
     """Run the program inside Docker with /code mounted read-only."""
-    image, _, _, run_cmd, env = LANGS[lang]
+    image, _, _, run_cmd, env = spec or LANGS[lang]
     name = f"mplab-{lang}-run-{uuid.uuid4().hex[:12]}"
     cmd = _docker_cmd(name, workdir, False, RUN_LIMIT_S, run_cmd, image, env)
     timed_out, code, out, err, elapsed_ms = _run_container(
@@ -229,18 +269,19 @@ def execute(request, lang="cpp"):
         or not isinstance(request.get("source_code"), str)
         or not isinstance(request.get("stdin", ""), str)
     ):
-        return _internal_error(MALFORMED_STDERR)
-    if request["language"] != lang:
+        return _internal_error(f"MPLab {lang} module: malformed request envelope")
+    if request["language"] != lang or lang not in LANGS:
         return _response("unsupported_language")
 
     workdir = tempfile.mkdtemp(prefix=f"mplab-{lang}-")
     try:
-        with open(os.path.join(workdir, LANGS[lang][1]), "wb") as f:
+        spec = _spec(lang, request["source_code"])
+        with open(os.path.join(workdir, spec[1]), "wb") as f:
             f.write(request["source_code"].encode("utf-8"))
-        err_resp = _compile(workdir, lang)
+        err_resp = _compile(workdir, lang, spec)
         if err_resp is not None:
             return err_resp
-        return _run(workdir, request.get("stdin", ""), lang)
+        return _run(workdir, request.get("stdin", ""), lang, spec)
     except FileNotFoundError:
         return _internal_error(f"MPLab {lang} module: docker not found")
     finally:

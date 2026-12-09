@@ -8,47 +8,21 @@
 
 - [Task A language investigation](docs/language-investigation.md): paradigm, characteristics, compilation and interactive execution, types, binding, scope, errors and dependencies.
 - [Task B installation and configuration](docs/installation.md): reproducible container setup, commands, manual demonstration and environment boundaries.
-- [Toolchain Dockerfile](toolchain/Dockerfile): GHC 9.6.7 with GHCi and runghc, running as a non-root user.
 - [Verification launcher](toolchain/check-toolchain.sh) and [trusted fixtures](toolchain/fixtures/): successful compilation, stdin/stdout, GHCi, source execution, syntax/type rejection and runtime exception.
 - [Actual execution evidence](toolchain/evidence/): logs and environment metadata from the local isolated run.
-- [Execution module](executor.py): implements the controller's JSON contract, compiling and running one submitted program per request.
 
-The module uses Python 3's standard library for JSON and process management; GHC compiles and runs the submitted Haskell source. The controller and module require no additional Haskell packages.
+## How it runs
 
-## Connect to MPLab
+`execute` runs the shared Docker sandbox runner, the same one every MPLab language uses. See [languages/README.md](../README.md) for the sandbox, limits, status mapping and install steps.
 
-The module is available when `languages/haskell/execute` exists and is executable. Docker is the default sandbox; build the image from the repository root:
+- Image: `haskell:9.6.7-slim-bullseye` (official, no custom build)
+- Check (10 s, failure is `compile_error`): `ghc -O0 -o prog main.hs`
+- Run (5 s): `./prog`
 
-```sh
-docker build -t mplab-haskell-toolchain:9.6.7 languages/haskell/toolchain
+```bash
+docker pull haskell:9.6.7-slim-bullseye
+python3 tests/smoke_all_languages.py haskell
 ```
-
-For local development with an installed GHC (such as your GHC 9.10.3), use the explicitly unsafe local mode. From the repository root, start the controller with:
-
-```sh
-MPLAB_HASKELL_SANDBOX=local controller/target/release/mplab-controller
-```
-
-In another terminal, serve the frontend and open the URL pointing to that controller:
-
-```sh
-python3 -m http.server 5500 --directory frontend
-# Open http://127.0.0.1:5500/?api=http://127.0.0.1:8000/api
-```
-
-Build the controller first if needed:
-
-```sh
-cd controller && cargo build --release --locked
-```
-
-Local mode runs submitted programs as the controller's OS user. It enforces time and output limits, but does not isolate programs from host files or enforce memory and network limits. Use it only with trusted code on your own machine. For deployment, leave `MPLAB_HASKELL_SANDBOX` unset so the Docker sandbox is used. The module requires Python 3; Docker mode also requires Docker and the image above, while local mode requires `ghc` on `PATH`.
-
-## Integration status
-
-The controller's `GET /api/languages` discovers Haskell from the executable entry point, so no frontend or controller code changes are needed. The frontend already includes a Haskell editor template. The module follows [API_SPEC.md](../../API_SPEC.md), including the 10-second compile limit, 5-second run limit, and 64 KB output cap.
-
-Run module tests with `python3 -m unittest discover -s languages/haskell/tests -v`. Member 3 owns the five concept examples demonstrated through MPLab. Member 4 owns end-to-end integration tests. Faculty approval and deployment verification must be recorded on the designated host.
 
 ## Task D: Concept Demonstration
 

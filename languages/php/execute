@@ -1,18 +1,3 @@
 #!/bin/sh
-set -eu
-
-job_dir=$(mktemp -d "${TMPDIR:-/tmp}/mplab-php-XXXXXXXXXX")
-job_name=${job_dir##*/}
-rmdir "$job_dir"
-
-out=$(docker run --rm -i --pull=never --name "$job_name" \
-    --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
-    --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
-    --pids-limit 32 --memory=256m --memory-swap=256m --cpus=1 \
-    mplab-php:local) || true
-# Always answer with one JSON response, even when the container never started.
-if [ -n "$out" ]; then
-    printf '%s\n' "$out"
-else
-    printf '%s\n' '{"status":"internal_error","stdout":"","stderr":"MPLab php module: sandbox container failed to start (is mplab-php:local built?)","exit_code":null,"execution_time_ms":null}'
-fi
+# Every module uses the shared Docker sandbox runner (languages/cpp/executor.py, LANGS table).
+exec python3 "$(dirname "$0")/../cpp/executor.py" php

@@ -1,4 +1,5 @@
-"""Smoke test: every languages/<lang>/execute echoes stdin back (API_SPEC §2).
+"""Smoke test: every languages/<lang>/execute echoes stdin back, and reports a
+syntax error as compile_error and a crash as runtime_error (API_SPEC §2/§3).
 
 Run from the repo root: python3 tests/smoke_all_languages.py [lang ...]
 Needs Docker and each module's image; prints one PASS/FAIL line per language.
@@ -19,17 +20,44 @@ ECHO = {
     "prolog": "main :- read_term(user_input, T, []), write(T), nl.",
 }
 STDIN = {"prolog": "mplab."}
+SYNTAX_ERROR = {
+    "c": "int main( {", "cpp": "int main( {", "java": "public class Main { void f( }",
+    "python": "def f(:", "javascript": "function (", "go": "package main\nfunc main( {",
+    "ruby": "def f(", "php": "<?php function (", "haskell": "main = = 1", "prolog": "main :- .",
+}
+CRASH = {
+    "c": "int main(){return 3;}", "cpp": "int main(){return 3;}",
+    "java": "public class Main{public static void main(String[] a){throw new RuntimeException(\"x\");}}",
+    "python": "raise SystemExit(3)", "javascript": "process.exit(3)",
+    "go": 'package main\nimport "os"\nfunc main(){os.Exit(3)}', "ruby": "exit 3",
+    "php": "<?php exit(3);", "haskell": 'main = error "x"', "prolog": "main :- X is 1/0, write(X).",
+}
+
+
+
+def run(lang, source, stdin):
+    req = {"language": lang, "source_code": source, "stdin": stdin}
+    out = subprocess.run([os.path.join(ROOT, "languages", lang, "execute")], input=json.dumps(req),
+                         capture_output=True, text=True, timeout=60).stdout
+    return json.loads(out)
+
 
 failed = 0
 for lang in sys.argv[1:] or ECHO:
-    req = {"language": lang, "source_code": ECHO[lang], "stdin": STDIN.get(lang, "mplab\n")}
-    try:
-        out = subprocess.run([os.path.join(ROOT, "languages", lang, "execute")], input=json.dumps(req),
-                             capture_output=True, text=True, timeout=60).stdout
-        resp = json.loads(out)
-        ok = resp["status"] == "success" and resp["stdout"].strip() == "mplab"
-    except Exception as exc:
-        ok, resp = False, repr(exc)
-    failed += not ok
-    print("PASS" if ok else "FAIL", lang, "" if ok else resp)
+    checks = [
+        ("echo", ECHO[lang], STDIN.get(lang, "mplab\n"),
+         lambda r: r["status"] == "success" and r["stdout"].strip() == "mplab"),
+        ("syntax", SYNTAX_ERROR[lang], "",
+         lambda r: r["status"] == "compile_error" and r["stderr"] and r["exit_code"] is None),
+        ("crash", CRASH[lang], "",
+         lambda r: r["status"] == "runtime_error" and r["exit_code"] not in (0, None)),
+    ]
+    for name, source, stdin, ok in checks:
+        try:
+            resp = run(lang, source, stdin)
+            passed = bool(ok(resp))
+        except Exception as exc:
+            passed, resp = False, repr(exc)
+        failed += not passed
+        print("PASS" if passed else "FAIL", lang, name, "" if passed else resp)
 sys.exit(1 if failed else 0)

@@ -13,7 +13,7 @@ It receives a JSON request through standard input, executes Ruby source code ins
 
 2. Requirements
 
-* Ruby 3.4 or later
+* Python 3 (runs the shared sandbox runner)
 * Docker Desktop or Docker Engine
 * Docker daemon running
 
@@ -34,16 +34,7 @@ docker run --rm ruby:3.4-slim ruby --version
 
 4. How the Module Works
 
-The execution process consists of the following steps:
-
-1. Read a JSON request from standard input.
-2. Validate the requested language and input fields.
-3. Save the Ruby source code into a temporary file.
-4. Check Ruby syntax inside a Docker container.
-5. Execute the Ruby program inside a separate Docker container.
-6. Capture standard output and standard error.
-7. Return the execution result in JSON format.
-8. Remove the temporary file and Docker container.
+languages/ruby/execute runs the shared Docker sandbox runner that every MPLab language uses (see languages/README.md). For Ruby it checks the syntax with `ruby -c main.rb` in one ruby:3.4-slim container, then runs `ruby main.rb` in a second container where the source is read-only.
 
 5. Request Format
 
@@ -99,7 +90,7 @@ Additional Docker restrictions include a read-only root filesystem, dropped Linu
 
 Run the executor from the MPLab repository root:
 
-printf '%s' '{"language":"ruby","source_code":"puts 10 + 20","stdin":""}' | ruby languages/ruby/executor.rb
+printf '%s' '{"language":"ruby","source_code":"puts 10 + 20","stdin":""}' | languages/ruby/execute
 
 Expected output:
 
@@ -115,27 +106,15 @@ The execution time may vary.
 
 9. Automated Testing
 
-Run the Ruby module tests:
+Run the Ruby smoke tests (success with stdin, syntax error, runtime error):
 
-ruby tests/ruby_executor_test.rb
-
-The test suite covers:
-
-1. Normal execution
-2. Runtime errors
-3. Syntax errors
-4. Standard input
-5. Unsupported languages
-6. Execution timeout
-7. Output size limit
+python3 tests/smoke_all_languages.py ruby
 
 10. Integration
 
 The module communicates using JSON through standard input and standard output.
 
-The controller can invoke the executor as a subprocess and pass the execution request through standard input. The JSON response is returned through standard output.
-
-The exact invocation method should be coordinated with the controller team.
+The controller runs languages/ruby/execute, pipes the request to its stdin and reads the response from its stdout.
 
 ## Security Verification Results
 
