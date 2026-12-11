@@ -34,4 +34,14 @@ curl -s localhost:8000/api/languages   # javascript should show "available": tru
 
 ## Sandbox notes
 
-The module enforces 5 s run time, 10 s syntax check, 64 KB output cap, and a 256 MB Node heap limit on the host. Production deployment should align network isolation with the course VM policy (see Group 7 / Group 2 integration tests).
+Student code runs in Docker, same idea as the C++ and Ruby modules. The syntax check (`node --check`) runs on the host because it only parses the file.
+
+- Image: `node:22-alpine`, pull it once on the VM: `docker pull node:22-alpine`
+- `--network none`, `--memory=256m`, `--cpus=1`, `--pids-limit=64`, `--read-only`, `--cap-drop=ALL`
+- Code folder mounted read-only, container name `mplab-js-<random>`, killed on timeout
+- Limits: 10 s syntax check, 5 s run time, 64 KB output (extra output is dropped, program still finishes)
+- No Docker -> `internal_error`
+
+For local testing without Docker: `MPLAB_JS_SANDBOX=host`. This runs host Node with `--permission` (needs Node 22+) so the code can't read other files or start processes, but the network is not blocked, so don't use it on the VM.
+
+Tests: `node --test languages/javascript/tests/test_javascript_module.js`

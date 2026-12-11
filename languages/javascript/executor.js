@@ -1,8 +1,13 @@
 /**
  * MPLab JavaScript execution module (Group 5).
  * Reads one JSON request from stdin, runs Node.js, writes one API_SPEC §2 response to stdout, exits 0.
+ *
+ * Student code runs inside Docker (node:22-alpine) like the C++ / Ruby modules:
+ * no network, 256 MB memory, 1 CPU, read-only filesystem.
+ * For local testing without Docker set MPLAB_JS_SANDBOX=host (NOT for the VM, network is open).
  */
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -10,17 +15,12 @@ const path = require("path");
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
 const COMPILE_LIMIT_MS = 10_000;
 const RUN_LIMIT_MS = 5_000;
+const MEMORY_LIMIT_MB = 256;
 const NODE_BIN = process.execPath;
+const DOCKER_IMAGE = "node:22-alpine";
 
 function response(status, stdout = "", stderr = "", exitCode = null, executionTimeMs = null) {
   return { status, stdout, stderr, exit_code: exitCode, execution_time_ms: executionTimeMs };
-}
-
-function clip(text) {
-  if (typeof text !== "string") return "";
-  const buf = Buffer.from(text, "utf8");
-  if (buf.length <= OUTPUT_LIMIT_BYTES) return text;
-  return buf.subarray(0, OUTPUT_LIMIT_BYTES).toString("utf8");
 }
 
 function readStdin() {
@@ -35,48 +35,133 @@ function readStdin() {
   });
 }
 
-function runNode(args, stdinText, timeLimitMs) {
-  const start = Date.now();
-  const result = spawnSync(NODE_BIN, args, {
-    input: stdinText || "",
-    encoding: "utf8",
-    maxBuffer: OUTPUT_LIMIT_BYTES * 2,
-    timeout: timeLimitMs,
-    env: {
-      ...process.env,
-      NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --max-old-space-size=256`.trim(),
-    },
-  });
-  const elapsed = Date.now() - start;
-
-  if (result.error && result.error.code === "ETIMEDOUT") {
-    return {
-      timedOut: true,
-      stdout: clip(result.stdout || ""),
-      stderr: clip(result.stderr || ""),
-      status: null,
-      elapsed,
-    };
-  }
-
+// keeps the first 64 KB and drops the rest, so a program that prints a lot
+// still finishes normally (spawnSync used to kill it with ENOBUFS -> runtime_error)
+function makeCollector() {
+  const chunks = [];
+  let size = 0;
   return {
-    timedOut: false,
-    stdout: clip(result.stdout || ""),
-    stderr: clip(
-      result.stderr || (result.error ? String(result.error.message) : "")
-    ),
-    status: result.status,
-    elapsed,
+    push(buf) {
+      if (size >= OUTPUT_LIMIT_BYTES) return;
+      const part = buf.subarray(0, OUTPUT_LIMIT_BYTES - size);
+      chunks.push(part);
+      size += part.length;
+    },
+    text() {
+      return Buffer.concat(chunks).toString("utf8");
+    },
   };
 }
 
-function isSyntaxFailure(stderr, exitStatus) {
-  if (exitStatus === 0) return false;
-  const s = (stderr || "").toLowerCase();
-  return s.includes("syntaxerror") || s.includes("syntax error");
+// student code shouldn't see the host's env vars (also FORCE_COLOR from a terminal
+// made console.log print colour codes)
+function cleanEnv() {
+  const env = { PATH: process.env.PATH || "", NODE_DISABLE_COLORS: "1", NO_COLOR: "1" };
+  if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot; // windows needs it
+  return env;
 }
 
-function execute(request) {
+function runProcess(cmd, args, stdinText, timeLimitMs, onTimeout) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const out = makeCollector();
+    const err = makeCollector();
+    let timedOut = false;
+    let done = false;
+
+    // docker CLI needs the normal env to find its config, the container doesn't get it anyway
+    const env = cmd === "docker" ? process.env : cleanEnv();
+    const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], env, windowsHide: true });
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (onTimeout) onTimeout();
+      child.kill("SIGKILL");
+    }, timeLimitMs);
+
+    child.stdout.on("data", (b) => out.push(b));
+    child.stderr.on("data", (b) => err.push(b));
+
+    child.on("error", (e) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ spawnError: e });
+    });
+
+    child.on("close", (code, signal) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ timedOut, stdout: out.text(), stderr: err.text(), code, signal, elapsed: Date.now() - start });
+    });
+
+    child.stdin.on("error", () => {}); // program may exit without reading stdin
+    child.stdin.end(stdinText || "");
+  });
+}
+
+// same flags as languages/cpp/executor.py
+function dockerArgs(name, dir) {
+  const user = typeof process.getuid === "function" ? `${process.getuid()}:${process.getgid()}` : "node";
+  return [
+    "run", "--rm", "-i",
+    "--name", name,
+    "--network", "none",
+    `--memory=${MEMORY_LIMIT_MB}m`,
+    `--memory-swap=${MEMORY_LIMIT_MB}m`,
+    "--cpus=1",
+    "--pids-limit=64",
+    "--read-only",
+    "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--user", user,
+    "-v", `${dir}:/code:ro`,
+    "-w", "/code",
+    DOCKER_IMAGE,
+    // timeout inside the container so container start up time is not counted against the student
+    "timeout", "-s", "KILL", String(RUN_LIMIT_MS / 1000),
+    "node", `--max-old-space-size=${MEMORY_LIMIT_MB}`, "main.js",
+  ];
+}
+
+async function runInDocker(dir, stdinText) {
+  const name = `mplab-js-${crypto.randomBytes(6).toString("hex")}`;
+  // outer limit is just a safety net in case docker hangs
+  const run = await runProcess("docker", dockerArgs(name, dir), stdinText, RUN_LIMIT_MS + 5_000, () => {
+    spawnSync("docker", ["kill", name], { stdio: "ignore", windowsHide: true });
+  });
+  if (run.spawnError) {
+    return { internal: "docker not found" };
+  }
+  if (run.code === 125) {
+    process.stderr.write(`[js-module] docker failed: ${run.stderr}\n`);
+    return { internal: "docker failed to start the container" };
+  }
+  // busybox timeout kills node with SIGKILL -> exit 137
+  if (run.code === 137 && run.elapsed >= RUN_LIMIT_MS) {
+    run.timedOut = true;
+  }
+  return run;
+}
+
+function runOnHost(dir, file, stdinText) {
+  // local testing only: can read its own folder, no child processes, network NOT blocked
+  return runProcess(
+    NODE_BIN,
+    ["--permission", `--allow-fs-read=${dir}`, `--max-old-space-size=${MEMORY_LIMIT_MB}`, file],
+    stdinText,
+    RUN_LIMIT_MS
+  );
+}
+
+// stack traces show the temp folder, students only need main.js
+function cleanPaths(text, file) {
+  return (text || "").split(file).join("main.js").split("/code/main.js").join("main.js");
+}
+
+async function execute(request) {
   if (!request || typeof request !== "object") {
     return response("internal_error", "", "MPLab javascript module: malformed request");
   }
@@ -96,48 +181,47 @@ function execute(request) {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "mplab-js-"));
     const file = path.join(dir, "main.js");
     fs.writeFileSync(file, sourceCode, "utf8");
+    fs.chmodSync(dir, 0o755); // so the container user can read it on linux
+    fs.chmodSync(file, 0o644);
 
-    const syntax = runNode(["--check", file], "", COMPILE_LIMIT_MS);
+    // syntax check only parses the file, it never runs student code
+    const syntax = await runProcess(NODE_BIN, ["--check", file], "", COMPILE_LIMIT_MS);
+    if (syntax.spawnError) {
+      return response("internal_error", "", `MPLab javascript module: ${syntax.spawnError.message}`);
+    }
     if (syntax.timedOut) {
-      return response(
-        "compile_error",
-        "",
-        syntax.stderr || "Syntax check exceeded time limit",
-        null,
-        null
-      );
+      return response("compile_error", "", "Syntax check exceeded time limit");
     }
-    if (syntax.status !== 0) {
-      return response(
-        "compile_error",
-        "",
-        syntax.stderr || "JavaScript syntax error",
-        null,
-        null
-      );
+    if (syntax.code !== 0) {
+      return response("compile_error", "", cleanPaths(syntax.stderr, file) || "JavaScript syntax error");
     }
 
-    const run = runNode([file], stdinText, RUN_LIMIT_MS);
+    const useHost = (process.env.MPLAB_JS_SANDBOX || "").toLowerCase() === "host";
+    const run = useHost ? await runOnHost(dir, file, stdinText) : await runInDocker(dir, stdinText);
+
+    if (run.internal) {
+      return response("internal_error", "", `MPLab javascript module: ${run.internal}`);
+    }
+    if (run.spawnError) {
+      return response("internal_error", "", `MPLab javascript module: ${run.spawnError.message}`);
+    }
+
+    const stderr = cleanPaths(run.stderr, file);
+
     if (run.timedOut) {
-      return response("timeout", run.stdout, run.stderr || "", null, RUN_LIMIT_MS);
+      return response("timeout", run.stdout, stderr, null, RUN_LIMIT_MS);
+    }
+    if (run.code === 0) {
+      return response("success", run.stdout, stderr, 0, run.elapsed);
     }
 
-    if (run.status === 0) {
-      return response("success", run.stdout, run.stderr, 0, run.elapsed);
+    // killed by a signal -> no exit code, use 128 + signal number like a shell
+    let exitCode = run.code;
+    if (exitCode == null) {
+      const num = os.constants.signals[run.signal];
+      exitCode = num ? 128 + num : 1;
     }
-
-    const stderr = run.stderr || "";
-    if (isSyntaxFailure(stderr, run.status)) {
-      return response("compile_error", "", stderr, null, null);
-    }
-
-    return response(
-      "runtime_error",
-      run.stdout,
-      stderr,
-      run.status == null ? 1 : run.status,
-      run.elapsed
-    );
+    return response("runtime_error", run.stdout, stderr, exitCode, run.elapsed);
   } catch (err) {
     return response("internal_error", "", `MPLab javascript module: ${err.message}`);
   } finally {
@@ -152,14 +236,14 @@ function execute(request) {
 }
 
 readStdin()
-  .then((raw) => {
+  .then(async (raw) => {
     let request;
     try {
       request = JSON.parse(raw);
     } catch {
       request = null;
     }
-    const body = execute(request);
+    const body = await execute(request);
     process.stdout.write(`${JSON.stringify(body)}\n`);
     process.exit(0);
   })
