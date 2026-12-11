@@ -81,7 +81,7 @@ Catch `NotFoundError` **before** `StorageError`.
 | Method | Parameters | Returns | Raises |
 |---|---|---|---|
 | `create_question(title, description, language, test_cases=None)` | `title: str`, `description: str`, `language: str`, `test_cases: list[dict] \| None` (each with `stdin`, `expected_stdout`, `is_hidden`, `sort_order`) | Question dict **with** `test_cases`. New questions default to `is_archived=False`. Atomic: if any test case fails, nothing is saved | `StorageError` |
-| `get_question(question_id, include_test_cases=False, include_hidden=True)` | `question_id: int`, `include_test_cases: bool`, `include_hidden: bool` (filters hidden test cases out of the list) | Question dict, including archived questions. `test_cases` included only if `include_test_cases=True` | `QuestionNotFoundError`, `StorageError` |
+| `get_question(question_id, include_test_cases=False, include_hidden=False)` | `question_id: int`, `include_test_cases: bool`, `include_hidden: bool` (filters hidden test cases out of the list) | Question dict, including archived questions. `test_cases` included only if `include_test_cases=True` | `QuestionNotFoundError`, `StorageError` |
 | `list_questions(include_archived=False)` | `include_archived: bool` | `list[question dict]` ordered by `id`, without test cases. Excludes archived questions by default; includes them when `True`. `[]` if none | `StorageError` |
 | `update_question(question_id, *, title=None, description=None, language=None)` | Keyword-only; `None` = leave unchanged | Updated question dict (no `test_cases`). ID never changes, test cases are **not** touched, `updated_at` refreshed | `QuestionNotFoundError`, `StorageError` |
 | `archive_question(question_id)` | `question_id: int` | Updated question dict with `is_archived=True`. Does not delete the question or its test cases. Archiving an already archived question (or unarchiving an active one) changes nothing; `updated_at` is refreshed only when the status changes | `QuestionNotFoundError`, `StorageError` |
@@ -94,7 +94,7 @@ Catch `NotFoundError` **before** `StorageError`.
 |---|---|---|---|
 | `add_test_case(question_id, stdin, expected_stdout, is_hidden, sort_order)` | `int, str, str, bool, int` | Test-case dict | `QuestionNotFoundError`, `StorageError` |
 | `get_test_case(test_case_id)` | `test_case_id: int` | Test-case dict | `TestCaseNotFoundError`, `StorageError` |
-| `list_test_cases(question_id, include_hidden=True)` | `question_id: int`, `include_hidden: bool` | `list[test-case dict]` in `sort_order`. `[]` if the question has none | `QuestionNotFoundError`, `StorageError` |
+| `list_test_cases(question_id, include_hidden=False)` | `question_id: int`, `include_hidden: bool` | `list[test-case dict]` in `sort_order`. `[]` if the question has none | `QuestionNotFoundError`, `StorageError` |
 | `update_test_case(test_case_id, *, stdin=None, expected_stdout=None, is_hidden=None, sort_order=None)` | Keyword-only; `None` = leave unchanged (`""` is a real value) | Updated test-case dict. `question_id` cannot be changed | `TestCaseNotFoundError`, `StorageError` |
 | `delete_test_case(test_case_id)` | `test_case_id: int` | `None` | `TestCaseNotFoundError`, `StorageError` |
 
@@ -107,7 +107,7 @@ Catch `NotFoundError` **before** `StorageError`.
 
 ## Notes for callers
 
-- **Hidden test cases:** `include_hidden=False` drops hidden test cases entirely. For the student-facing `GET /api/questions/{id}`, use it (or strip `expected_stdout` from hidden ones yourself, depending on what is agreed with Group 3). For the grading endpoint (Group 5), use `get_question(id, include_test_cases=True)`, which includes hidden test cases by default.
+- **Hidden test cases:** Hidden cases are excluded by default. Group 5's authorised grading service must explicitly pass `include_hidden=True`, for example `get_question(question_id, include_test_cases=True, include_hidden=True)` or `list_test_cases(question_id, include_hidden=True)`. Student-facing endpoints must never expose hidden expected outputs. Raw storage responses contain internal fields and must not be returned directly to students without filtering. `get_test_case()` returns a complete internal record, including `expected_stdout`, and must not be exposed directly through a student-facing endpoint. The storage layer alone is not an API security boundary.
 - **Archived questions:** Use `archive_question(question_id)` to make a question unavailable for new submissions without deleting its record. Use `unarchive_question(question_id)` to make it active again.
 - **Retrieving archived questions:** `get_question()` must retrieve archived questions by their original question ID. Do not block retrieval simply because a question is archived.
 - **Exercise listing:** `list_questions()` excludes archived questions by default. Use `list_questions(include_archived=True)` when archived questions should also be displayed.

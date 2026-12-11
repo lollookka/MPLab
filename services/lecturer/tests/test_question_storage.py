@@ -124,10 +124,12 @@ class TestQuestions:
 
     def test_get_question_with_test_cases(self, storage):
         q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
-        full = storage.get_question(q["id"], include_test_cases=True)
-        assert len(full["test_cases"]) == 2
-        visible = storage.get_question(q["id"], include_test_cases=True, include_hidden=False)
+        visible = storage.get_question(q["id"], include_test_cases=True)
         assert [t["is_hidden"] for t in visible["test_cases"]] == [False]
+        all_cases = storage.get_question(
+            q["id"], include_test_cases=True, include_hidden=True
+        )
+        assert all_cases["test_cases"] == q["test_cases"]
 
     def test_list_questions(self, storage):
         assert storage.list_questions() == []
@@ -166,9 +168,9 @@ class TestQuestions:
 
     def test_update_does_not_drop_test_cases(self, storage):
         q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
-        before = storage.list_test_cases(q["id"])
+        before = storage.list_test_cases(q["id"], include_hidden=True)
         storage.update_question(q["id"], title="Renamed", language="java")
-        assert storage.list_test_cases(q["id"]) == before
+        assert storage.list_test_cases(q["id"], include_hidden=True) == before
 
     def test_delete_question(self, storage):
         q = make_question(storage)
@@ -248,8 +250,11 @@ class TestTestCases:
 
     def test_list_visible_test_cases_only(self, storage):
         q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True), tc(3)])
-        visible = storage.list_test_cases(q["id"], include_hidden=False)
+        visible = storage.list_test_cases(q["id"])
         assert [t["sort_order"] for t in visible] == [1, 3]
+        all_cases = storage.list_test_cases(q["id"], include_hidden=True)
+        assert [t["sort_order"] for t in all_cases] == [1, 2, 3]
+        assert [t["is_hidden"] for t in all_cases] == [False, True, False]
 
     def test_hidden_status_is_preserved(self, storage):
         q = make_question(storage)
@@ -424,7 +429,9 @@ class TestArchiving:
     def test_archived_question_still_retrievable(self, storage):
         q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
         storage.archive_question(q["id"])
-        fetched = storage.get_question(q["id"], include_test_cases=True)
+        fetched = storage.get_question(
+            q["id"], include_test_cases=True, include_hidden=True
+        )
         assert fetched["id"] == q["id"]
         assert fetched["is_archived"] is True
         assert fetched["test_cases"] == q["test_cases"]
@@ -432,7 +439,7 @@ class TestArchiving:
     def test_archive_keeps_test_cases(self, storage):
         q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
         storage.archive_question(q["id"])
-        assert storage.list_test_cases(q["id"]) == q["test_cases"]
+        assert storage.list_test_cases(q["id"], include_hidden=True) == q["test_cases"]
         for t in q["test_cases"]:
             assert storage.get_test_case(t["id"]) == t
 
@@ -597,12 +604,13 @@ class TestMigration:
 
     def test_test_cases_intact(self, phase1_db):
         storage = QuestionStorage(str(phase1_db))
-        assert storage.list_test_cases(1) == [
+        assert storage.list_test_cases(1, include_hidden=True) == [
             {"id": 11, "question_id": 1, "stdin": "5 5\n", "expected_stdout": "10\n",
              "is_hidden": True, "sort_order": 1},
             {"id": 10, "question_id": 1, "stdin": "1 2\n", "expected_stdout": "3\n",
              "is_hidden": False, "sort_order": 2},
         ]
+        assert [case["id"] for case in storage.list_test_cases(1)] == [10]
         assert [t["id"] for t in storage.list_test_cases(3)] == [12]
 
     def test_migrated_questions_can_be_archived(self, phase1_db):
@@ -618,7 +626,12 @@ class TestMigration:
         again.init_db()
         assert _columns(phase1_db).count("is_archived") == 1
         assert again.get_question(1)["is_archived"] is True  # not reset to False
-        assert len(again.list_test_cases(1)) == 2
+        assert again.list_test_cases(1, include_hidden=True) == [
+            {"id": 11, "question_id": 1, "stdin": "5 5\n", "expected_stdout": "10\n",
+             "is_hidden": True, "sort_order": 1},
+            {"id": 10, "question_id": 1, "stdin": "1 2\n", "expected_stdout": "3\n",
+             "is_hidden": False, "sort_order": 2},
+        ]
 
     def test_new_database_has_is_archived(self, tmp_path):
         path = tmp_path / "new.db"

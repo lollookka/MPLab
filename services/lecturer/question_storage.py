@@ -349,13 +349,13 @@ class QuestionStorage:
         self,
         question_id: int,
         include_test_cases: bool = False,
-        include_hidden: bool = True,
+        include_hidden: bool = False,
     ) -> dict[str, Any]:
         """Return one question, whether it is active or archived.
 
         With ``include_test_cases=True`` the dict gets a ``test_cases`` list
-        (ordered by sort_order); ``include_hidden=False`` leaves hidden test
-        cases out of that list.
+        (ordered by sort_order); hidden test cases are omitted unless
+        ``include_hidden=True``.
 
         Raises QuestionNotFoundError if the ID does not exist.
         """
@@ -490,11 +490,11 @@ class QuestionStorage:
             return self._fetch_test_case(conn, test_case_id)
 
     def list_test_cases(
-        self, question_id: int, include_hidden: bool = True
+        self, question_id: int, include_hidden: bool = False
     ) -> list[dict[str, Any]]:
         """Return a question's test cases ordered by sort_order (then id).
 
-        ``include_hidden=False`` returns only visible test cases.
+        Hidden test cases are omitted unless ``include_hidden=True``.
         Raises QuestionNotFoundError if the question does not exist (an
         existing question with no test cases returns ``[]``).
         """
