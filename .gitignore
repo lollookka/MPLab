@@ -41,3 +41,7 @@ Thumbs.db
 # Secrets guard — never commit secrets
 .env
 .env.*
+
+# Local SQLite database files (see question_storage.DEFAULT_DB_PATH)
+*.db
+.pytest_cache/
