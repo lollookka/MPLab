@@ -1,0 +1,9 @@
+Date (UTC): 2026-12-13 14:41:10
+Git commit: ce9dc405a79889eee2dc53dfbb767be70b442e69 (group9/haskell-integration-testing)
+OS: Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39
+Python: 3.13.18
+Sandbox mode: docker
+Docker: Docker version 29.9.3, build 5457199
+Sandbox image: haskell:9.6.7-slim-bullseye sha256:3abe1175a5466fe760ed90937b32b42be340281b6707dace6d5addea2148d05e
+GHC in sandbox: The Glorious Glasgow Haskell Compilation System, version 9.6.7
+Controller: /srv/mplab/controller/target/release/mplab-controller
