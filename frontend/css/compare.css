@@ -1,0 +1,47 @@
+.view:has(.cmp) { overflow: auto; }
+.cmp {
+  max-width: 1000px;
+  margin: 0 auto;
+  display: grid;
+  gap: 16px;
+  color: var(--text-2);
+}
+.cmp h1, .cmp h2 { margin: 0; color: var(--text); letter-spacing: -.025em; }
+.cmp h1 { font-size: 24px; }
+.cmp h2 { font-size: 17px; }
+.cmp-bar, .cmp-pair { display: flex; align-items: center; gap: 10px; }
+.cmp-bar { flex-wrap: wrap; justify-content: space-between; }
+.cmp .card > .cmp-bar { padding: 14px 20px; }
+.cmp-pair { padding: 20px 20px 0; }
+.cmp-pair select { flex: 1; width: 0; font-weight: 600; }
+.cmp-pair select[aria-invalid="true"] { border-color: var(--bad); }
+.cmp label, .cmp button { cursor: pointer; }
+.cmp input { accent-color: var(--accent); vertical-align: middle; }
+.cmp table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
+.cmp th, .cmp td { border-top: 1px solid var(--border); padding: 11px 20px; overflow-wrap: anywhere; }
+.cmp thead { color: var(--accent-hover); background: var(--accent-soft); }
+.cmp th { font-weight: 600; }
+.cmp tbody td { color: var(--text); }
+.cmp-code { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cmp-code > div { padding: 16px 20px; border-top: 1px solid var(--border); }
+.cmp-code > div + div { border-left: 1px solid var(--border); }
+.cmp pre {
+  margin: 8px 0 0;
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 14px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .cmp h1 { font-size: 19px; }
+  .cmp-pair { flex-wrap: wrap; padding: 12px 10px 0; gap: 6px; }
+  .cmp-pair select { flex-basis: 38%; min-width: 0; padding-left: 6px; }
+  .cmp-pair button:last-child { width: 100%; }
+  .cmp .card > .cmp-bar, .cmp-code > div { padding: 10px; }
+  .cmp th, .cmp td { padding: 10px 6px; font-size: 13px; }
+  .cmp-code { grid-template-columns: minmax(0, 1fr); }
+  .cmp-code > div + div { border-left: none; }
+}
