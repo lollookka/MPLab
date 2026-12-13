@@ -1,6 +1,6 @@
 .view:has(.cmp) { overflow: auto; }
 .cmp {
-  max-width: 1000px;
+  max-width: 1160px;
   margin: 0 auto;
   display: grid;
   gap: 16px;
@@ -9,17 +9,14 @@
 .cmp h1, .cmp h2 { margin: 0; color: var(--text); letter-spacing: -.025em; }
 .cmp h1 { font-size: 24px; }
 .cmp h2 { font-size: 17px; }
-.cmp-bar, .cmp-pair { display: flex; align-items: center; gap: 10px; }
+.cmp-bar { display: flex; align-items: center; gap: 10px; }
 .cmp-bar { flex-wrap: wrap; justify-content: space-between; }
 .cmp .card > .cmp-bar { padding: 14px 20px; }
-.cmp-pair { padding: 20px 20px 0; }
-.cmp-pair select { flex: 1; width: 0; font-weight: 600; }
-.cmp-pair select[aria-invalid="true"] { border-color: var(--bad); }
 .cmp label, .cmp button { cursor: pointer; }
 .cmp input { accent-color: var(--accent); vertical-align: middle; }
-.cmp table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
+.cmp table { width: 100%; border-collapse: collapse; table-layout: auto; text-align: left; }
 .cmp th, .cmp td { border-top: 1px solid var(--border); padding: 11px 20px; overflow-wrap: anywhere; }
-.cmp thead { color: var(--accent-hover); background: var(--accent-soft); }
+.cmp thead { color: var(--accent); background: var(--accent-soft); }
 .cmp th { font-weight: 600; }
 .cmp tbody td { color: var(--text); }
 .cmp-code { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -35,13 +32,38 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-@media (max-width: 640px) {
-  .cmp h1 { font-size: 19px; }
-  .cmp-pair { flex-wrap: wrap; padding: 12px 10px 0; gap: 6px; }
-  .cmp-pair select { flex-basis: 38%; min-width: 0; padding-left: 6px; }
-  .cmp-pair button:last-child { width: 100%; }
+.cmp { grid-template-columns: minmax(0, 1fr); }
+.cmp [hidden] { display: none; }
+.cmp .btn:disabled { cursor: not-allowed; opacity: .55; }
+.cmp-choices { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; padding: 18px 20px 0; }
+.cmp-choices > div { display: flex; min-width: 0; gap: 4px; }
+.cmp-choices select { flex: 1; min-width: 0; font-weight: 600; }
+.cmp-choices button { padding: 0 9px; font-size: 18px; }
+.cmp-choices + .cmp-bar { justify-content: flex-start; }
+.cmp [role=status] { margin-left: auto; }
+.cmp-scroll { overflow-x: auto; border-radius: 0 0 var(--radius) var(--radius); }
+.cmp th, .cmp td { min-width: 155px; vertical-align: top; padding: 12px 16px; }
+.cmp tbody th { background: var(--surface-2); }
+.cmp tr.different th { box-shadow: inset 3px 0 var(--accent); }
+.cmp summary { cursor: pointer; }
+.cmp summary::marker { color: var(--accent); }
+.cmp p, .cmp-summary { margin: 0 20px 16px; }
+.cmp td p { margin: 8px 0 0; color: var(--text-2); font-size: 13px; }
+.cmp ul { padding-left: 16px; margin: 0; }
+.cmp progress { accent-color: var(--accent); width: 60%; }
+.cmp-summary { margin-top: 16px; }
+.cmp-code > div:nth-child(odd) { border-left: none; }
+@media (max-width: 800px) {
+  .cmp-choices { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px 10px 0; gap: 8px; }
+  .cmp-choices select { padding-left: 6px; padding-right: 22px; }
   .cmp .card > .cmp-bar, .cmp-code > div { padding: 10px; }
-  .cmp th, .cmp td { padding: 10px 6px; font-size: 13px; }
+  .cmp th, .cmp td { min-width: 122px; padding: 10px; font-size: 13px; }
+  .cmp th:first-child { position: sticky; left: 0; min-width: 116px; background: var(--surface-2); }
+}
+@media (max-width: 560px) {
+  .cmp h1 { font-size: 20px; }
   .cmp-code { grid-template-columns: minmax(0, 1fr); }
   .cmp-code > div + div { border-left: none; }
+  .cmp [role=status] { width: 100%; }
+  .cmp .btn { padding: 0 8px; }
 }
