@@ -1,4 +1,3 @@
-
 # Python Execution Module — MPLab
 
 **Course:** WIF3010 Programming Language Paradigms  
@@ -15,11 +14,11 @@ The Python Execution Module is developed by Group 4 as part of the MPLab multi-l
 
 MPLab allows users to write, execute and test programs in ten programming languages. Group 4 is responsible for implementing the Python language module and the shared Lecturer Question Management component.
 
-The Python module receives execution requests from the execution controller developed by Group 2. It is responsible for running Python source code in an approved isolated environment, capturing program output and errors, and returning execution results according to the official MPLab API specification maintained by Group 1.
+The Python module receives execution requests from the execution controller developed by Group 2. It runs submitted Python source code inside an isolated execution environment, captures program output and errors, and returns execution results according to the official MPLab API Specification maintained by Group 1.
 
-This module covers Python Tasks A–E, including language investigation, interpreter installation, code execution, programming demonstrations, and integration testing.
+This module covers Python Tasks A–E, including language investigation, interpreter installation, execution implementation, programming demonstrations, integration and testing.
 
-**Current Status:** Task A investigation and Task B CPython installation have been completed and documented. Task B has been locally verified using CPython 3.13.18 with Docker. Faculty VM deployment confirmation remains pending. Task C implementation and subsequent integration testing are in progress.
+**Current Status:** Task A investigation and Task B CPython installation have been documented. Task B has been locally verified using CPython 3.13.18 with Docker. The Task C execution and sandbox implementation is present in the repository. Five Task D demonstration programs are present. Task E integration and automated testing remain in progress. Faculty VM deployment confirmation is still pending.
 
 ## 2. Group Members and Responsibilities
 
@@ -27,78 +26,98 @@ Group 4 consists of six members.
 
 | No. | Member | Assigned Responsibilities |
 |---|---|---|
-| 1 | Shaif Ahmad Bin Tufail Ahmad | Task E Integration and Testing, Project Coordination, GitHub Management |
+| 1 | Shaif Ahmad Bin Tufail Ahmad | Task E Integration and Coordination, Project Coordination, GitHub Management |
 | 2 | Keertti A/P Rasanran | Task A Python Language Investigation, Lecturer Question Creation and Editing |
 | 3 | Sanchay A/L Ravindran | Task C Output and Error Handling, Lecturer Question Retrieval and Deletion |
-| 4 | Yashveena S. Jayaganthan | Task D Five Python Demonstrations, Task E Testing |
-| 5 | Maredu Anes | Task B CPython Installation, Task C Interpreter Execution |
+| 4 | Yashveena S. Jayaganthan | Task D Five Python Demonstrations, Task E Automated Testing and Verification |
+| 5 | Maredu Anes | Task B CPython Installation, Task C Interpreter Execution and Sandbox |
 | 6 | Liang Bohao | Lecturer Question Validation, Storage and Quality Assurance |
 
-Group 4 has two development responsibilities:
+Group 4 has two separate development responsibilities:
 
-1. **Python Language Module (Tasks A–E)** — `languages/python/`
+1. **Python Execution Module (Tasks A–E)** — `languages/python/`
 2. **Lecturer Question Management** — `services/lecturer/`
 
 Lecturer Question Management is developed separately on the `group4/lecturer-questions` branch.
 
 ## 3. Repository Folder Structure
 
-The initial folders and files have been created in the `group4/python-executor` branch.
+The Python module contains the following files and directories:
 
 ```text
 languages/python/
+├── .dockerignore
+├── .gitattributes
+├── Dockerfile
 ├── README.md
 ├── execute
 ├── executor.py
 ├── result_handler.py
+├── sandbox.py
+├── sandbox_worker.py
 ├── docs/
+│   ├── installation.md
 │   ├── investigation.md
-│   └── installation.md
+│   ├── task_a_evidence/
+│   ├── task_b_evidence/
+│   ├── task_c_handoff.md
+│   └── task_d_documentation.pdf
 ├── examples/
 │   ├── 01_data_types.py
 │   ├── 02_variable_scope.py
 │   ├── 03_variable_binding.py
 │   ├── 04_parameter_passing.py
-│   └── 05_recursion.py
+│   ├── 05_recursion.py
+│   └── task_a/
 └── tests/
     ├── integration_plan.md
-    └── test_python_module.py
+    ├── test_python_module.py
+    └── verify_cpython.sh
 ```
 
 ### File Responsibilities
 
-| File | Purpose | Assigned Member |
+| File or Directory | Purpose | Assigned Member |
 |---|---|---|
-| `README.md` | Module documentation | Shaif |
-| `execute` | Executable launcher for Group 2's controller | Maredu |
-| `executor.py` | Python interpreter execution and standard input handling | Maredu |
-| `result_handler.py` | Standard output, standard error and execution status handling | Sanchay |
+| `README.md` | Python module documentation and development status | Shaif |
+| `Dockerfile` | Defines the CPython execution image | Maredu |
+| `execute` | Executable entry point used by Group 2's controller | Maredu |
+| `executor.py` | Request processing and Python execution coordination | Maredu |
+| `result_handler.py` | Output capture, error classification and JSON response formatting | Sanchay |
+| `sandbox.py` | Docker sandbox management, resource restrictions and container cleanup | Maredu |
+| `sandbox_worker.py` | Performs compilation checks and program execution inside the container | Maredu |
 | `docs/investigation.md` | Python language investigation (Task A) | Keertti |
 | `docs/installation.md` | CPython installation and verification (Task B) | Maredu |
-| `examples/` | Five Python programming demonstrations (Task D) | Yashveena |
-| `tests/integration_plan.md` | Integration plan (Task E) | Shaif |
-| `tests/test_python_module.py` | Python module testing (Task E) | Yashveena and Shaif |
+| `docs/task_c_handoff.md` | Task C implementation and integration handoff | Maredu and Sanchay |
+| `docs/task_d_documentation.pdf` | Task D documentation | Yashveena |
+| `examples/` | Five Python programming demonstrations | Yashveena |
+| `tests/integration_plan.md` | Task E integration plan and test records | Shaif |
+| `tests/test_python_module.py` | Automated Python module tests | Yashveena |
+| `tests/verify_cpython.sh` | CPython installation and environment verification script (Task B) | Maredu |
 
-**Note:** Some files may currently contain placeholder content. File creation does not indicate completed implementation.
+**Note:** The presence of an implementation file does not mean that the component has passed its final integration or verification tests. In particular, `tests/test_python_module.py` still requires automated test implementation.
 
 ## 4. Requirements and Installation
 
 ### 4.1 Required Software
 
-The proposed development environment includes:
+The Python module development and verification environment requires:
 
-- CPython interpreter
-- Python 3.13 for preliminary local development
-- Visual Studio Code or another suitable code editor
-- Linux or Windows Subsystem for Linux (WSL) for controller integration
-- An approved isolated execution environment
-- Additional dependencies required by the selected sandbox
+- CPython 3.13.18 execution image.
+- Python 3.10 or later on the host for running the module.
+- Docker CLI connected to a Linux Docker engine.
+- Linux or Windows Subsystem for Linux 2 (WSL 2).
+- Bash or a compatible POSIX shell for the verification scripts.
+- Docker engine support for cgroup v2 and CPU, memory, swap and PID limits.
+- Visual Studio Code or another suitable code editor.
 
-The final Python version and deployment environment must be confirmed with Group 10 and faculty IT.
+The Python execution image uses the pinned Docker Official Python 3.13 slim image.
+
+The final Python runtime and deployment environment must be confirmed with Group 10 and faculty IT.
 
 ### 4.2 CPython Installation Verification
 
-To verify the Python interpreter:
+To verify a local Python interpreter:
 
 ```bash
 python3 --version
@@ -111,9 +130,13 @@ For Windows installations, the following command may be used:
 py -3.13 --version
 ```
 
-The completed installation procedure, verified interpreter version, screenshots and verification evidence are documented in:
+The Docker-based CPython installation and verification procedure is documented in:
 
 `docs/installation.md`
+
+The Task B verification script is located at:
+
+`tests/verify_cpython.sh`
 
 A Python virtual environment is used for dependency management and must not be treated as a security sandbox.
 
@@ -121,18 +144,18 @@ A Python virtual environment is used for dependency management and must not be t
 
 ### 5.1 Execution Workflow
 
-The Python execution module performs the following intended operations:
+The Python execution module performs the following operations:
 
-1. Receive an execution request in JSON format.
-2. Read and validate the requested Python source code.
+1. Receive an execution request in JSON format through standard input.
+2. Read and validate the requested Python source code and input.
 3. Check Python syntax before execution.
-4. Execute the submitted program inside an approved sandbox.
+4. Execute valid Python source code inside an isolated Docker container.
 5. Supply standard input when required.
 6. Capture standard output and standard error.
-7. Detect execution errors and timeouts.
-8. Format the result according to the official API specification.
-9. Return a JSON response to the execution controller.
-10. Clean up temporary execution resources.
+7. Detect syntax errors, runtime errors, timeouts and memory-limit termination.
+8. Format the execution result according to the official API specification.
+9. Return one JSON response through standard output.
+10. Remove temporary execution containers and resources.
 
 ### 5.2 Integration with Group 2's Controller
 
@@ -146,7 +169,7 @@ The controller starts this executable and sends one JSON request through standar
 
 The Python module must return one valid JSON response through standard output (stdout) and exit with code 0.
 
-The response must contain the five fields required by Group 1's official API specification.
+The response must contain exactly the five fields required by the official API specification.
 
 The module must not print debugging messages or other additional text to stdout.
 
@@ -158,7 +181,7 @@ The executable permission can be set through Git using:
 git add --chmod=+x languages/python/execute
 ```
 
-### 5.3 Planned Implementation Files
+### 5.3 Implemented Module Components
 
 **`execute`**
 
@@ -166,13 +189,25 @@ The executable launcher used by Group 2's controller to start the Python module.
 
 **`executor.py`**
 
-Handles request processing, Python interpreter execution, standard input and approved sandbox integration.
+Handles request processing, input validation, Python execution coordination and communication with the sandbox.
 
 **`result_handler.py`**
 
-Handles captured output, execution status classification and JSON response formatting.
+Converts raw execution results into the required JSON response, including output, error messages, execution status, exit code and execution time.
 
-These files will be implemented and integrated by Maredu and Sanchay.
+**`sandbox.py`**
+
+Manages disposable Docker containers, execution deadlines, resource restrictions, output limits and container cleanup.
+
+**`sandbox_worker.py`**
+
+Performs Python syntax checking and submitted program execution inside the isolated container.
+
+**`Dockerfile`**
+
+Defines the CPython 3.13.18 image used by the Python execution sandbox.
+
+These implementation components are present in the repository. Final integration and verification are part of Task E.
 
 ## 6. API Request Format
 
@@ -202,11 +237,11 @@ The HTTP endpoint belongs to Group 2's controller. Group 4's Python module recei
 
 The `language` value is case-sensitive.
 
-Although `stdin` is optional in the public HTTP API, Group 2's controller always supplies `language`, `source_code` and `stdin` as strings to the language module. If no input is provided, `stdin` is an empty string.
+Although `stdin` may be optional in the public HTTP API, Group 2's controller always supplies `language`, `source_code` and `stdin` as strings to the language module. If no input is provided, `stdin` is an empty string.
 
 ## 7. API Response Format
 
-The Python module must return a JSON object containing the five required fields.
+The Python module must return a JSON object containing exactly five required fields.
 
 ### Example Successful Response
 
@@ -238,16 +273,16 @@ The execution time shown above is illustrative.
 |---|---|
 | `success` | Program completed successfully with exit code 0 |
 | `compile_error` | Python syntax validation failed before execution |
-| `runtime_error` | Program failed during execution or exceeded its memory limit |
+| `runtime_error` | Program failed during execution or was terminated because of its memory limit |
 | `timeout` | Program exceeded the execution time limit |
 | `unsupported_language` | Unsupported programming language |
 | `internal_error` | Internal module or platform failure |
 
 For `compile_error`, `unsupported_language` and `internal_error`, both `exit_code` and `execution_time_ms` must be `null`.
 
-For `timeout`, `exit_code` must be `null` and `execution_time_ms` must represent the configured time limit.
+For `timeout`, `exit_code` must be `null` and `execution_time_ms` must represent the configured execution time limit.
 
-For `runtime_error`, the actual program exit code and execution duration must be reported.
+For `runtime_error`, the actual program exit code and execution duration must be reported where available and required by the API contract.
 
 The Python module's internal debugging messages must be separated from the submitted program's error output.
 
@@ -266,22 +301,24 @@ The Python module must follow the execution limits defined in Group 1's API Spec
 
 The 30-second controller limit is an overall module-response limit, not the permitted runtime for submitted Python code.
 
-Submitted programs must execute inside an approved isolated environment.
+The current sandbox implementation configures:
 
-The implementation must support:
+- Disposable Docker containers for execution.
+- A Linux Docker environment with cgroup v2.
+- A read-only container root filesystem.
+- No external network access.
+- An unprivileged container user.
+- Dropped Linux capabilities.
+- Restricted CPU, memory, swap and process usage.
+- Temporary filesystems with size restrictions.
+- Bounded output capture.
+- Container cleanup after execution.
 
-- Execution time restrictions.
-- Memory restrictions.
-- Output size restrictions.
-- Network isolation.
-- Concurrent execution requests.
-- Unique temporary resources.
-- Cleanup of temporary files and containers.
-- Valid JSON responses for supported execution outcomes.
+Submitted programs must execute inside the approved isolated environment and must never be executed directly on the development host as an alternative to sandbox execution.
 
-The selected sandbox must be approved and tested before handling untrusted student submissions.
+The selected sandbox must be verified before the module is considered ready for handling untrusted student submissions.
 
-**Status:** Sandbox implementation and verification pending.
+**Status:** Sandbox implementation is present. Runtime, resource-limit, network-isolation and cleanup verification remain part of Task E.
 
 ## 9. Task A — Python Language Investigation
 
@@ -305,11 +342,15 @@ The investigation should explain how these concepts relate to Python programming
 
 **Documentation:** `docs/investigation.md`
 
+**Evidence:** `docs/task_a_evidence/`
+
+**Status:** Investigation documentation and supporting evidence are present in the repository. Final review should confirm that all assignment requirements are covered.
+
 ## 10. Task B — CPython Installation and Configuration
 
 **Assigned Member:** Maredu Anes
 
-Task B focuses on preparing the Python interpreter environment.
+Task B focuses on preparing and verifying the Python interpreter environment.
 
 Responsibilities include:
 
@@ -327,22 +368,27 @@ The final deployment configuration must be documented separately from preliminar
 
 **Status:** Completed for local development. CPython 3.13.18 was verified using Docker, with installation and execution evidence recorded. Faculty VM deployment remains pending confirmation from Group 10 and faculty IT.
 
+**Documentation:** `docs/installation.md`
+
+**Verification Script:** `tests/verify_cpython.sh`
+
 ## 11. Task C — Python Execution and Error Handling
 
 **Assigned Members:** Maredu Anes and Sanchay A/L Ravindran
 
-### Maredu Anes — Interpreter Execution
+### Maredu Anes — Interpreter Execution and Sandbox
 
 Responsibilities include:
 
 - Processing Python source code.
-- Implementing the executable launcher.
+- Implementing and maintaining the executable launcher.
 - Invoking the Python interpreter.
 - Supporting standard input.
-- Integrating the approved sandbox.
+- Integrating the Docker sandbox.
 - Managing execution time limits.
-- Supporting resource cleanup.
-- Assisting with execution testing.
+- Applying resource restrictions.
+- Managing temporary execution resources and container cleanup.
+- Supporting execution testing.
 
 ### Sanchay A/L Ravindran — Output and Error Handling
 
@@ -354,9 +400,22 @@ Responsibilities include:
 - Mapping errors to official API statuses.
 - Handling exit codes and execution timing.
 - Formatting JSON responses.
-- Supporting integration testing.
+- Supporting integration testing and correcting result-handling issues.
 
 The completed module must comply with Group 1's API Specification v1.1.
+
+**Main Files:**
+
+- `execute`
+- `executor.py`
+- `result_handler.py`
+- `sandbox.py`
+- `sandbox_worker.py`
+- `Dockerfile`
+
+**Handoff Documentation:** `docs/task_c_handoff.md`
+
+**Status:** Implementation files are present. Final module and integration verification remain pending.
 
 ## 12. Task D — Python Programming Concept Demonstrations
 
@@ -364,7 +423,7 @@ The completed module must comply with Group 1's API Specification v1.1.
 
 Task D requires five Python programs demonstrating programming language concepts.
 
-### Planned Demonstrations
+### Programming Demonstrations
 
 | Program | Programming Concept |
 |---|---|
@@ -381,33 +440,84 @@ Each demonstration should contain:
 - Relevant input, where applicable.
 - Expected output.
 - Explanation of the programming language concept.
-- Execution evidence from MPLab after integration.
+- Supporting execution evidence where required.
 
 **Folder:** `examples/`
 
+**Documentation:** `docs/task_d_documentation.pdf`
+
+**Status:** Five demonstration source files and Task D documentation are present. Final execution and evidence requirements should be checked against the assignment.
+
 ## 13. Task E — Integration and Testing
 
-**Assigned Members:**
+**Responsible Members:**
 
-- Shaif Ahmad Bin Tufail Ahmad — Integration and coordination.
-- Yashveena S. Jayaganthan — Testing and verification.
-- Sanchay A/L Ravindran — Error-handling support.
+- Shaif Ahmad Bin Tufail Ahmad — Integration and Coordination.
+- Yashveena S. Jayaganthan — Automated Testing and Verification.
+
+**Supporting Members:**
+
+- Sanchay A/L Ravindran — Output and Error Handling Support.
+- Maredu Anes — Executor, Launcher and Sandbox Support.
 
 Task E ensures that the Python module works correctly with Group 2's execution controller and the integrated MPLab platform.
 
-### Integration Responsibilities
+The work is divided into two main responsibilities to avoid duplicated effort.
 
-- Verify the `languages/python/execute` launcher.
-- Ensure the launcher has executable permissions.
-- Test JSON request and response compatibility.
-- Confirm standard input handling.
-- Verify output and error classification.
-- Check resource limits and sandbox behavior.
-- Coordinate with Group 2 and Group 7.
-- Record integration issues and fixes.
-- Prepare pull requests and testing evidence.
+### 13.1 Shaif Ahmad Bin Tufail Ahmad — Integration and Coordination
 
-### Planned Test Cases
+Responsibilities include:
+
+1. Maintain the Python module integration plan.
+2. Review Group 1's official API Specification v1.1.
+3. Review Group 2's controller interface and integration requirements.
+4. Verify the `languages/python/execute` entry point.
+5. Coordinate Python integration testing with Group 2.
+6. Run the controller-level Python integration checks.
+7. Verify JSON request and response compatibility.
+8. Check that Python is correctly recognised by the controller.
+9. Identify and coordinate fixes for integration issues.
+10. Review test results and ensure the integration plan is updated.
+11. Maintain integration documentation and testing evidence.
+12. Coordinate final Task E verification and GitHub pull request preparation.
+
+**Main File:** `tests/integration_plan.md`
+
+### 13.2 Yashveena S. Jayaganthan — Automated Testing and Verification
+
+Responsibilities include:
+
+1. Implement automated tests for the Python execution module.
+2. Develop tests using the existing executor and result-handler interfaces.
+3. Test successful Python program execution.
+4. Test Python syntax errors.
+5. Test runtime exceptions.
+6. Test standard input handling.
+7. Test result formatting and supported execution statuses.
+8. Verify expected and actual results.
+9. Run the automated Python module test suite.
+10. Document test results and provide supporting evidence.
+11. Coordinate corrections when automated tests identify problems.
+
+**Main File:** `tests/test_python_module.py`
+
+### 13.3 Supporting Members
+
+**Sanchay A/L Ravindran — Output and Error Handling Support**
+
+- Assist with result-handler corrections.
+- Resolve output and error classification issues.
+- Support verification of JSON response fields.
+- Assist with debugging issues involving execution results.
+
+**Maredu Anes — Executor and Sandbox Support**
+
+- Assist with launcher and executor issues.
+- Resolve Docker and sandbox configuration problems.
+- Support execution-limit verification.
+- Assist with temporary resource and container cleanup issues.
+
+### 13.4 Planned Integration Test Cases
 
 | Test Case | Expected Result |
 |---|---|
@@ -415,23 +525,65 @@ Task E ensures that the Python module works correctly with Group 2's execution c
 | Python syntax error | `compile_error` |
 | Python runtime exception | `runtime_error` |
 | Program requiring stdin | Input processed correctly |
+| Empty standard input | Request handled correctly |
 | Program exceeding runtime limit | `timeout` |
-| Unsupported language | `unsupported_language` at controller boundary |
-| Program exceeding output limit | Output restricted to 64 KB |
 | Program exceeding memory limit | `runtime_error` |
+| Program exceeding output limit | Output restricted to 64 KB |
+| Unsupported language | `unsupported_language` at controller boundary |
 | Attempted network access | Network access blocked |
 | Concurrent execution | Requests handled independently |
 | Temporary resource cleanup | No unwanted resources remain |
 | Controller integration | Standard JSON response returned |
 
-The tests must be executed and recorded before the implementation can be considered verified.
+### 13.5 Existing Integration Testing Support
+
+Group 2 provides an existing controller integration checker:
+
+`controller/tests/integration_check.py`
+
+This checker can be used to test the integrated MPLab controller, including:
+
+- Language availability.
+- Successful program execution.
+- Standard input handling.
+- Syntax errors.
+- Runtime errors.
+- Execution timeouts.
+- Output limits.
+- Concurrent execution.
+- API response compatibility.
+
+Task E should use the existing controller checker where appropriate instead of unnecessarily duplicating Group 2's controller-level tests.
+
+Python-specific automated tests should be implemented separately in `tests/test_python_module.py`.
+
+### 13.6 Test Evidence
+
+The final testing evidence should include:
+
+- Python module test results.
+- Successful Python execution results.
+- Syntax error results.
+- Runtime error results.
+- Standard input results.
+- Execution timeout verification.
+- Resource limit and sandbox verification.
+- JSON request and response compatibility.
+- Controller integration evidence.
+- Concurrent execution results.
+- Temporary resource cleanup results.
+
+Each test record should include its test ID, date, expected result, actual result, PASS/FAIL/SKIP status and evidence.
+
+Tests must not be marked as passed until their actual results have been verified.
 
 **Files:**
 
 - `tests/integration_plan.md`
 - `tests/test_python_module.py`
+- `controller/tests/integration_check.py` (existing Group 2 integration checker)
 
-**Status:** Integration testing pending.
+**Status:** Integration plan prepared. Automated Python module tests and final controller integration verification remain pending.
 
 ## 14. Lecturer Question Management
 
@@ -446,22 +598,24 @@ In addition to Python Tasks A–E, Group 4 is responsible for Lecturer Question 
 |---|---|
 | Keertti | Question creation and editing |
 | Sanchay | Question retrieval and deletion |
-| Liang | Question validation, database storage and QA |
-| Shaif | Integration coordination |
+| Liang | Question validation, database storage and quality assurance |
+| Shaif | Integration coordination and GitHub management |
 
 ### Planned Features
 
 - Create programming questions.
 - Retrieve existing questions.
 - Edit programming questions.
-- Delete questions.
+- Archive or manage questions according to the agreed API contract.
 - Validate question information.
 - Store and manage question records.
 - Support question and test-case retrieval for assessment.
 
-The proposed technologies are Python, SQLite and a REST-style API.
+The proposed technologies are Python and SQLite, with service interfaces following the agreed API contract.
 
-The final question schema and API endpoints require agreement with Groups 3 and 5.
+The final question schema, API endpoints and access-control requirements must follow the official API Specification and agreements with Groups 3, 5 and 6.
+
+Lecturer Question Management is maintained separately from the Python execution module.
 
 ## 15. GitHub Development Workflow
 
@@ -481,6 +635,8 @@ The final question schema and API endpoints require agreement with Groups 3 and 
 6. Obtain the required approval before merging.
 7. Do not modify another group's assigned folder without agreement.
 8. Never commit passwords, API keys, faculty VM credentials or sensitive student data.
+9. Keep documentation and implementation status accurate.
+10. Record actual test results instead of marking unexecuted tests as completed.
 
 ### Pull Request Approval Rules (API Specification v1.1)
 
@@ -490,24 +646,29 @@ The final question schema and API endpoints require agreement with Groups 3 and 
 
 ## 16. Development Status
 
-**Current Phase:** Initial Implementation Preparation
+**Current Phase:** Python Module Implementation and Task E Verification
 
-| Component | Status |
+| Component | Current Status |
 |---|---|
 | Group member responsibilities | Defined |
-| Python development branch | Created |
-| Initial folder structure | Created |
+| Python development branch | Created and synchronised with main |
+| Python module folder structure | Created |
 | Python module README | Documentation prepared |
-| API specification v1.1 | Merged into `main` |
-| Group 2 execution controller | Merged into `main` |
-| Task A investigation | Content/evidence pending verification |
-| Task B installation | Content/evidence pending verification |
-| Task C Python execution | Implementation pending verification |
-| Task D demonstrations | Implementation pending verification |
-| Task E integration and testing | Pending verification |
-| Approved sandbox | Pending implementation and verification |
+| API Specification v1.1 | Integrated into main |
+| Group 2 execution controller | Integrated into main |
+| Task A investigation | Documentation and evidence present; final review required |
+| Task B CPython installation | Locally verified using CPython 3.13.18 and Docker |
+| Task C Python execution | Implementation files present; final verification pending |
+| Task D demonstrations | Five demonstration source files and documentation present |
+| Task E integration plan | Prepared; testing in progress |
+| Task E automated Python tests | Implementation pending |
+| Task E controller integration | Verification pending |
+| Docker sandbox | Implementation present; resource and security verification pending |
+| Faculty VM deployment | Pending Group 10 and faculty IT confirmation |
 
-This README documents the planned implementation and responsibilities. It does not indicate that unfinished components have been implemented or successfully tested.
+This README documents the current implementation, responsibilities and development progress. The presence of implementation files does not indicate that all components have passed integration testing.
+
+Task E will only be considered completed after the required automated tests, controller integration checks and supporting evidence have been reviewed.
 
 ## 17. References
 
@@ -515,7 +676,10 @@ This README documents the planned implementation and responsibilities. It does n
 - [MPLab API Specification v1.1](../../API_SPEC.md)
 - [Group 2 Execution Controller README](../../controller/README.md)
 - [Group 2 Controller Design](../../controller/DESIGN.md)
-- [Lecturer Question Management Branch](https://github.com/lollookka/MPLab/tree/group4/lecturer-questions/services/lecturer)
+- [Group 2 Controller Integration Checker](../../controller/tests/integration_check.py)
+- [Python Task C Handoff](docs/task_c_handoff.md)
+- [Python Installation Documentation](docs/installation.md)
+- [Lecturer Question Management Branch](https://github.com/lollookka/MPLab/tree/group4/lecturer-questions)
 
 ---
 
