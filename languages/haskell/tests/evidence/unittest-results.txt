@@ -1,0 +1,175 @@
+
+===== Member 2 module tests (test_haskell_module.py) =====
+test_compile_error_has_no_execution_metadata (test_haskell_module.HaskellModuleTests.test_compile_error_has_no_execution_metadata) ... ok
+test_docker_command_enforces_isolation (test_haskell_module.HaskellModuleTests.test_docker_command_enforces_isolation) ... ok
+test_launcher_compiles_and_runs_source (test_haskell_module.HaskellModuleTests.test_launcher_compiles_and_runs_source) ... ok
+test_output_is_capped_even_for_invalid_utf8 (test_haskell_module.HaskellModuleTests.test_output_is_capped_even_for_invalid_utf8) ... ok
+test_process_timeout_stops_child (test_haskell_module.HaskellModuleTests.test_process_timeout_stops_child) ... ok
+test_run_timeout_uses_api_response (test_haskell_module.HaskellModuleTests.test_run_timeout_uses_api_response) ... ok
+test_runtime_error_returns_program_exit_code (test_haskell_module.HaskellModuleTests.test_runtime_error_returns_program_exit_code) ... ok
+test_stdin_is_passed_to_program (test_haskell_module.HaskellModuleTests.test_stdin_is_passed_to_program) ... ok
+test_unsupported_language_and_malformed_request (test_haskell_module.HaskellModuleTests.test_unsupported_language_and_malformed_request) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.828s
+
+OK
+
+===== Unit tests (U01-U24) (test_unit_executor.py) =====
+test_u08_success (test_unit_executor.ClassificationTests.test_u08_success)
+U08 exit code 0 maps to success with stdout and run time ... ok
+test_u09_ghc_failure_is_compile_error (test_unit_executor.ClassificationTests.test_u09_ghc_failure_is_compile_error)
+U09 a GHC failure maps to compile_error with diagnostics and null metadata ... ok
+test_u10_compile_time_limit_is_compile_error (test_unit_executor.ClassificationTests.test_u10_compile_time_limit_is_compile_error)
+U10 GHC exceeding 10 s (host timeout or timeout(1) code 124) is compile_error ... ok
+test_u11_nonzero_exit_is_runtime_error (test_unit_executor.ClassificationTests.test_u11_nonzero_exit_is_runtime_error)
+U11 a non-zero exit keeps the real exit code, partial stdout and stderr ... ok
+test_u12_memory_kill_137_is_runtime_error (test_unit_executor.ClassificationTests.test_u12_memory_kill_137_is_runtime_error)
+U12 exit 137 (killed by the 256 MB memory limit) is runtime_error ... ok
+test_u13_signal_is_reported_as_128_plus_n (test_unit_executor.ClassificationTests.test_u13_signal_is_reported_as_128_plus_n)
+U13 a program killed by a signal (local mode) reports 128+n and the signal name ... ok
+test_u14_run_time_limit_is_timeout (test_unit_executor.ClassificationTests.test_u14_run_time_limit_is_timeout)
+U14 a run over 5 s is timeout with exit_code null and execution_time_ms 5000 ... ok
+test_u15_docker_start_failure_is_internal_error (test_unit_executor.ClassificationTests.test_u15_docker_start_failure_is_internal_error)
+U15 Docker exit codes 125-127 are platform faults, so internal_error ... ok
+test_u16_missing_toolchain_is_internal_error (test_unit_executor.ClassificationTests.test_u16_missing_toolchain_is_internal_error)
+U16 a missing docker/ghc binary returns internal_error naming the tool ... ok
+test_u17_output_is_capped_at_64kb (test_unit_executor.ClassificationTests.test_u17_output_is_capped_at_64kb)
+U17 stdout and stderr are each cut to at most 64 KB, on a UTF-8 boundary ... ok
+test_u01_wrong_language_is_unsupported (test_unit_executor.RequestValidationTests.test_u01_wrong_language_is_unsupported)
+U01 a language other than 'haskell' returns unsupported_language without compiling ... ok
+test_u02_malformed_requests_are_internal_errors (test_unit_executor.RequestValidationTests.test_u02_malformed_requests_are_internal_errors)
+U02 non-object or wrongly typed requests return internal_error ... ok
+test_u03_missing_stdin_defaults_to_empty (test_unit_executor.RequestValidationTests.test_u03_missing_stdin_defaults_to_empty)
+U03 a request without stdin is accepted and the program gets empty input ... ok
+test_u04_source_over_64kb_is_compile_error (test_unit_executor.RequestValidationTests.test_u04_source_over_64kb_is_compile_error)
+U04 source_code over 64 KB is rejected as compile_error before GHC runs ... ok
+test_u05_stdin_over_64kb_is_rejected (test_unit_executor.RequestValidationTests.test_u05_stdin_over_64kb_is_rejected)
+U05 stdin over 64 KB returns internal_error and never runs ... ok
+test_u06_unknown_sandbox_mode_is_internal_error (test_unit_executor.RequestValidationTests.test_u06_unknown_sandbox_mode_is_internal_error)
+U06 an unknown MPLAB_HASKELL_SANDBOX value is refused ... ok
+test_u07_lone_surrogate_is_internal_error (test_unit_executor.RequestValidationTests.test_u07_lone_surrogate_is_internal_error)
+U07 source that cannot be encoded as UTF-8 returns internal_error ... ok
+test_u18_work_directory_is_removed (test_unit_executor.ResourceAndContractTests.test_u18_work_directory_is_removed)
+U18 the per-request temp directory is deleted after success and after errors ... ok
+test_u19_container_names_are_unique_and_prefixed (test_unit_executor.ResourceAndContractTests.test_u19_container_names_are_unique_and_prefixed)
+U19 Docker container names start with mplab- and never repeat ... ok
+test_u20_compile_and_run_use_spec_limits (test_unit_executor.ResourceAndContractTests.test_u20_compile_and_run_use_spec_limits)
+U20 GHC runs with the 10 s limit and the program with the 5 s limit, read-only ... ok
+test_u21_docker_sandbox_flags (test_unit_executor.ResourceAndContractTests.test_u21_docker_sandbox_flags)
+U21 the sandbox has no network, 256 MB memory, 1 CPU, 64 pids, no caps, service user ... ok
+test_u22_main_prints_exactly_one_json_object (test_unit_executor.ResourceAndContractTests.test_u22_main_prints_exactly_one_json_object)
+U22 main() prints one JSON line in the 5-field format for good and bad input ... ok
+test_u23_request_over_1mb_is_rejected (test_unit_executor.ResourceAndContractTests.test_u23_request_over_1mb_is_rejected)
+U23 a request body over 1 MB is treated as malformed ... ok
+test_u24_process_timeout_kills_process_group (test_unit_executor.ResourceAndContractTests.test_u24_process_timeout_kills_process_group)
+U24 _run_command kills the whole process group when the limit passes ... ok
+
+----------------------------------------------------------------------
+Ran 24 tests in 0.337s
+
+OK
+
+===== Module integration tests (M01-M30) (test_integration_module.py) =====
+test_m10_syntax_error (test_integration_module.InvalidCodeTests.test_m10_syntax_error)
+M10 syntax error: parse error with line:column location ... ok
+test_m11_type_error (test_integration_module.InvalidCodeTests.test_m11_type_error)
+M11 static type error is caught before the program runs ... ok
+test_m12_variable_not_in_scope (test_integration_module.InvalidCodeTests.test_m12_variable_not_in_scope)
+M12 unbound identifier (scope error) ... ok
+test_m13_missing_main (test_integration_module.InvalidCodeTests.test_m13_missing_main)
+M13 program without main ... ok
+test_m14_wrong_module_name (test_integration_module.InvalidCodeTests.test_m14_wrong_module_name)
+M14 a module not named Main produces no executable: compile_error, not a crash ... ok
+test_m15_empty_source (test_integration_module.InvalidCodeTests.test_m15_empty_source)
+M15 empty source_code ... ok
+test_m16_unknown_import (test_integration_module.InvalidCodeTests.test_m16_unknown_import)
+M16 import of a package that is not installed ... ok
+test_m24_infinite_loop_times_out (test_integration_module.LimitsAndContractTests.test_m24_infinite_loop_times_out)
+M24 an infinite loop is stopped at the 5 s run limit: timeout, exit_code null ... ok
+test_m25_output_is_capped_at_64kb (test_integration_module.LimitsAndContractTests.test_m25_output_is_capped_at_64kb)
+M25 72 000 characters of output are cut to 64 KB, still success ... ok
+test_m26_memory_limit_is_runtime_error (test_integration_module.LimitsAndContractTests.test_m26_memory_limit_is_runtime_error)
+M26 exceeding 256 MB is a runtime_error (Docker sandbox only) ... ok
+test_m27_filesystem_is_read_only (test_integration_module.LimitsAndContractTests.test_m27_filesystem_is_read_only)
+M27 the submitted program cannot write to its code directory (Docker sandbox only) ... ok
+test_m28_unsupported_language_via_launcher (test_integration_module.LimitsAndContractTests.test_m28_unsupported_language_via_launcher)
+M28 the launcher itself rejects a non-haskell language ... ok
+test_m29_invalid_json_envelope (test_integration_module.LimitsAndContractTests.test_m29_invalid_json_envelope)
+M29 invalid JSON on stdin: internal_error, module still exits 0 ... ok
+test_m30_parallel_requests_and_cleanup (test_integration_module.LimitsAndContractTests.test_m30_parallel_requests_and_cleanup)
+M30 6 parallel requests get their own results and leave no containers or temp dirs ... ok
+test_m17_error_call (test_integration_module.RuntimeErrorTests.test_m17_error_call)
+M17 'error' raises an exception: exit 1 and the message in stderr ... ok
+test_m18_explicit_exit_code (test_integration_module.RuntimeErrorTests.test_m18_explicit_exit_code)
+M18 exitWith (ExitFailure 3) keeps the real exit code 3 ... ok
+test_m19_divide_by_zero (test_integration_module.RuntimeErrorTests.test_m19_divide_by_zero)
+M19 integer division by zero ... ok
+test_m20_head_of_empty_list (test_integration_module.RuntimeErrorTests.test_m20_head_of_empty_list)
+M20 partial function head on [] ... ok
+test_m21_non_exhaustive_patterns (test_integration_module.RuntimeErrorTests.test_m21_non_exhaustive_patterns)
+M21 non-exhaustive pattern match ... ok
+test_m22_read_past_end_of_stdin (test_integration_module.RuntimeErrorTests.test_m22_read_past_end_of_stdin)
+M22 getLine with no input: end-of-file error ... ok
+test_m23_output_before_crash_is_kept (test_integration_module.RuntimeErrorTests.test_m23_output_before_crash_is_kept)
+M23 stdout written before a crash is returned with the error ... ok
+test_m01_hello_world (test_integration_module.SuccessfulExecutionTests.test_m01_hello_world)
+M01 hello world compiles and runs: success, exit 0, exact stdout ... ok
+test_m02_single_line_stdin (test_integration_module.SuccessfulExecutionTests.test_m02_single_line_stdin)
+M02 getLine reads the request's stdin ... ok
+test_m03_multi_line_stdin_with_interact (test_integration_module.SuccessfulExecutionTests.test_m03_multi_line_stdin_with_interact)
+M03 interact/lazy input: sums numbers on several stdin lines ... ok
+test_m04_unicode_output (test_integration_module.SuccessfulExecutionTests.test_m04_unicode_output)
+M04 UTF-8 source and output survive the round trip ... ok
+test_m05_explicit_module_header_and_imports (test_integration_module.SuccessfulExecutionTests.test_m05_explicit_module_header_and_imports)
+M05 'module Main where' with base and containers imports ... ok
+test_m06_language_pragma (test_integration_module.SuccessfulExecutionTests.test_m06_language_pragma)
+M06 a LANGUAGE pragma (LambdaCase) is honoured ... ok
+test_m07_laziness_infinite_list (test_integration_module.SuccessfulExecutionTests.test_m07_laziness_infinite_list)
+M07 lazy evaluation: take from an infinite list terminates ... ok
+test_m08_crlf_line_endings (test_integration_module.SuccessfulExecutionTests.test_m08_crlf_line_endings)
+M08 source pasted with Windows CRLF line endings still compiles ... ok
+test_m09_warnings_do_not_fail_compilation (test_integration_module.SuccessfulExecutionTests.test_m09_warnings_do_not_fail_compilation)
+M09 an unused import (warning only) is not a compile error ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 28.394s
+
+OK
+
+===== API, Task D and cross-group tests (A, D, X) (test_api_integration.py) =====
+test_x01_all_connected_modules_answer_alongside_haskell (test_api_integration.CrossGroupTests.test_x01_all_connected_modules_answer_alongside_haskell)
+X01 every other connected language module also answers through the same API ... ok
+test_x02_mixed_language_load (test_api_integration.CrossGroupTests.test_x02_mixed_language_load)
+X02 Haskell and another language run at the same time without mixing results ... ok
+test_x03_frontend_contract_for_haskell_errors (test_api_integration.CrossGroupTests.test_x03_frontend_contract_for_haskell_errors)
+X03 error responses carry what the shared frontend displays (status, stderr, exit code) ... ok
+test_a01_language_list_shows_haskell_available (test_api_integration.HaskellThroughApiTests.test_a01_language_list_shows_haskell_available)
+A01 GET /api/languages lists Haskell as available in spec position 9 ... ok
+test_a02_success (test_api_integration.HaskellThroughApiTests.test_a02_success)
+A02 POST /api/execute runs a Haskell program: success ... ok
+test_a03_stdin (test_api_integration.HaskellThroughApiTests.test_a03_stdin)
+A03 stdin in the API request reaches the Haskell program ... ok
+test_a04_compile_error (test_api_integration.HaskellThroughApiTests.test_a04_compile_error)
+A04 invalid code returns compile_error with GHC's diagnostics ... ok
+test_a05_runtime_error (test_api_integration.HaskellThroughApiTests.test_a05_runtime_error)
+A05 runtime exception returns runtime_error with the real exit code ... ok
+test_a06_timeout (test_api_integration.HaskellThroughApiTests.test_a06_timeout)
+A06 an endless loop returns timeout through the API ... ok
+test_a07_wrong_case_language_is_unsupported (test_api_integration.HaskellThroughApiTests.test_a07_wrong_case_language_is_unsupported)
+A07 'Haskell' (wrong case) is unsupported_language, decided by the controller ... ok
+test_a08_stdin_field_is_optional (test_api_integration.HaskellThroughApiTests.test_a08_stdin_field_is_optional)
+A08 a request without the stdin field is accepted (API_SPEC section 1) ... ok
+test_a09_malformed_http_requests (test_api_integration.HaskellThroughApiTests.test_a09_malformed_http_requests)
+A09 malformed JSON or missing source_code returns HTTP 400 with the 5 spec fields ... ok
+test_a10_parallel_haskell_requests (test_api_integration.HaskellThroughApiTests.test_a10_parallel_haskell_requests)
+A10 8 concurrent Haskell requests through the controller all succeed independently ... ok
+test_d01_to_d05_examples_produce_documented_output (test_api_integration.TaskDExamplesThroughMPLabTests.test_d01_to_d05_examples_produce_documented_output)
+D01-D05 the five Task D concept examples run through MPLab with the documented output ... ok
+test_d06_type_checking_example_rejects_invalid_call (test_api_integration.TaskDExamplesThroughMPLabTests.test_d06_type_checking_example_rejects_invalid_call)
+D06 un-commenting the invalid call in 03_type_checking.hs gives compile_error ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 23.952s
+
+OK

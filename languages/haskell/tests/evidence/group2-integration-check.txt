@@ -1,0 +1,14 @@
+$ python3 controller/tests/integration_check.py --url <controller> --lang haskell
+
+[PASS] GET /api/languages - 10 languages in spec order; available=['c', 'cpp', 'java', 'python', 'go', 'php', 'haskell']
+[PASS] OPTIONS /api/execute (CORS preflight)
+[PASS] GET /api/examples/cpp (404 fallback)
+[PASS] POST /api/execute (unsupported_language)
+[PASS] haskell:success - 214 ms
+[PASS] haskell:stdin - 214 ms
+[PASS] haskell:compile_error - None ms
+[PASS] haskell:runtime_error - 214 ms
+[PASS] haskell:output_cap - 214 ms
+[FAIL] haskell:timeout - http=200, expected timeout, got {'status': 'compile_error', 'stdout': '', 'stderr': '\nMain.hs:1:48: error: [GHC-39999]\n    • Ambiguous type variable ‘a0’ arising from a use of ‘print’\n      prevents the constraint ‘(Show a0)’ from being solved.\n      Probable fix: use a type annotation to specify what ‘a0’ should be.\n      Potentially matching instances:\n        instance Show Ordering -- Defined in ‘GHC.Show’\n        instance Show a => Show (Maybe a) -- Defined in ‘GHC.Show’\n        ...plus 25 others\n        ...plus 13 instances involving out-of-scope types\n        (use -fprint-potential-instances to see them all)\n    • In the expression: print (go 0)\n      In the expression:\n        let go n = n `seq` go (n + 1 :: Int) in print (go 0)\n      In an equation for ‘main’:\n          main = let go n = n `seq` go (n + 1 :: Int) in print (go 0)\n  |\n1 | main = let go n = n `seq` go (n + 1 :: Int) in print (go 0)\n  |                                                ^^^^^\n', 'exit_code': None, 'execution_time_ms': None}
+[PASS] concurrency (4 parallel) - across ['haskell']
+Summary: 10 passed, 0 skipped, 1 failed
