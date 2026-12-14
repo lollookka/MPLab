@@ -2,12 +2,11 @@
 require "minitest/autorun"
 require "json"
 require "open3"
-require "rbconfig"
 
 # Group 7 - Ruby Executor Tests
 
 EXECUTOR = File.expand_path(
-  "../languages/ruby/executor.rb",
+  "../languages/ruby/execute",
   __dir__
 )
 
@@ -21,7 +20,6 @@ class RubyExecutorTest < Minitest::Test
     }
 
     stdout, stderr, process_status = Open3.capture3(
-      RbConfig.ruby,
       EXECUTOR,
       stdin_data: JSON.generate(request)
     )
@@ -96,6 +94,52 @@ class RubyExecutorTest < Minitest::Test
 
     assert_equal "success", result["status"]
     assert_operator result["stdout"].bytesize, :<=, 65536
+  end
+
+  # Test 8: UTF-8 output truncation
+  def test_utf8_output_truncation
+    result = execute_request(
+      "ruby",
+      'print "あ" * 30000'
+    )
+
+    assert_equal "success", result["status"]
+    assert_operator result["stdout"].bytesize, :<=, 65536
+    assert result["stdout"].valid_encoding?
+  end
+
+  # Test 9: Preserve stderr when stdout reaches output limit
+  def test_stdout_limit_does_not_block_stderr
+    result = execute_request(
+      "ruby",
+      'print "A" * 100000; raise "error after stdout"'
+    )
+
+    assert_equal "runtime_error", result["status"]
+    assert_operator result["stdout"].bytesize, :<=, 65536
+    assert_includes result["stderr"], "error after stdout"
+  end
+
+  # Test 10: Exit code 124 should not be treated as timeout
+  def test_exit_124_is_runtime_error
+    result = execute_request(
+      "ruby",
+      "exit 124"
+    )
+
+    assert_equal "runtime_error", result["status"]
+    assert_equal 124, result["exit_code"]
+  end
+
+  # Test 11: Infinite loop should return timeout
+  def test_infinite_loop_timeout
+     result = execute_request(
+     "ruby",
+      "loop { }"
+    )
+
+    assert_equal "timeout", result["status"]
+    assert_nil result["exit_code"]
   end
 
 end

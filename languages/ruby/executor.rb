@@ -24,10 +24,10 @@ def create_response(status, stdout = "", stderr = "",
   }
 end
 
-def docker_command(file_path, container_name, *ruby_args)
- [
-  "docker", "run", "--rm", "-i",
-  "--name", container_name,
+def docker_command(file_path, container_name, time_limit, *ruby_args)
+  [
+    "docker", "run", "--rm", "-i",
+    "--name", container_name,
     "--network", "none",
     "--memory=256m",
     "--memory-swap=256m",
@@ -40,15 +40,21 @@ def docker_command(file_path, container_name, *ruby_args)
     "--user=65534:65534",
     "-v", "#{file_path}:/workspace/program.rb:ro",
     DOCKER_IMAGE,
+    "timeout", "--verbose", "--preserve-status",
+"--kill-after=1", "#{time_limit}s",
     "ruby",
     *ruby_args
   ]
 end
 
+
 def run_command(command, stdin_data, time_limit, container_name)
-  stdout = ""
-  stderr = ""
-  remaining = OUTPUT_LIMIT
+  stdout = +"".b
+  stderr = +"".b
+
+  stdout_remaining = OUTPUT_LIMIT
+  stderr_remaining = OUTPUT_LIMIT
+
   mutex = Mutex.new
 
   start_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -63,9 +69,9 @@ def run_command(command, stdin_data, time_limit, container_name)
             break if chunk.nil? || chunk.empty?
 
             mutex.synchronize do
-              allowed = [chunk.bytesize, remaining].min
+              allowed = [chunk.bytesize, stdout_remaining].min
               stdout << chunk.byteslice(0, allowed) if allowed > 0
-              remaining -= allowed
+              stdout_remaining -= allowed
             end
           end
         rescue IOError
@@ -79,9 +85,9 @@ def run_command(command, stdin_data, time_limit, container_name)
             break if chunk.nil? || chunk.empty?
 
             mutex.synchronize do
-              allowed = [chunk.bytesize, remaining].min
+              allowed = [chunk.bytesize, stderr_remaining].min
               stderr << chunk.byteslice(0, allowed) if allowed > 0
-              remaining -= allowed
+              stderr_remaining -= allowed
             end
           end
         rescue IOError
@@ -100,34 +106,58 @@ def run_command(command, stdin_data, time_limit, container_name)
 
     timed_out = false
 
-    begin
-      Timeout.timeout(time_limit) do
-        wait_thr.value
-      end
-    rescue Timeout::Error
-      timed_out = true
+begin
+  # Wait for Docker process, with a small grace period.
+  finished = wait_thr.join(time_limit + 2)
 
+  unless finished
+    timed_out = true
+
+    begin
+      Process.kill("KILL", -wait_thr.pid)
+    rescue Errno::ESRCH
+    end
+
+    wait_thr.join(2)
+
+    # Force-remove the container with a short timeout.
+    rm_pid = Process.spawn(
+      "docker", "rm", "-f", container_name,
+      out: File::NULL,
+      err: File::NULL
+    )
+
+    rm_waiter = Thread.new do
+      Process.waitpid(rm_pid)
+    rescue Errno::ECHILD
+    end
+
+    unless rm_waiter.join(2)
       begin
-        Process.kill("KILL", -wait_thr.pid)
+        Process.kill("KILL", rm_pid)
       rescue Errno::ESRCH
       end
 
-      wait_thr.join
-
-      # Remove the container if its Docker client timed out
-      system(
-        "docker", "rm", "-f", container_name,
-        out: File::NULL,
-        err: File::NULL
-      )
-    ensure
-      writer.join
-      readers.each(&:join)
+      rm_waiter.join(1)
     end
+  end
+ensure
+  writer.join
+  readers.each(&:join)
+end
 
     elapsed = (
       Process.clock_gettime(Process::CLOCK_MONOTONIC) - start_time
     ) * 1000
+
+    # Convert binary output to valid UTF-8.
+    # Invalid or incomplete characters are replaced safely.
+   stdout = stdout.force_encoding("UTF-8").scrub
+   stderr = stderr.force_encoding("UTF-8").scrub
+
+# Keep the final UTF-8 output within the 64 KB limit.
+stdout.slice!(-1) while stdout.bytesize > OUTPUT_LIMIT
+stderr.slice!(-1) while stderr.bytesize > OUTPUT_LIMIT
 
     [
       stdout,
@@ -138,6 +168,7 @@ def run_command(command, stdin_data, time_limit, container_name)
     ]
   end
 end
+
 
 def execute_request(request)
   unless request.is_a?(Hash)
@@ -168,21 +199,35 @@ def execute_request(request)
     begin
       _, syntax_stderr, syntax_status, compile_timeout, =
         run_command(
-          docker_command(file.path, compile_name, "-c", "/workspace/program.rb"),
+          docker_command(file.path, compile_name, COMPILE_TIMEOUT, "-c", "/workspace/program.rb"),
           "",
           COMPILE_TIMEOUT,
           compile_name
         )
 
-      if compile_timeout || !syntax_status&.success?
-        return create_response(
-          "compile_error",
-          "",
-          syntax_stderr.empty? ? "Ruby syntax check failed or timed out" : syntax_stderr,
-          nil,
-          nil
-        )
-      end
+
+if !compile_timeout &&
+   (syntax_status.nil? ||
+    syntax_status.exitstatus.nil? ||
+    syntax_status.exitstatus == 125)
+
+  return create_response(
+    "internal_error",
+    "",
+    syntax_stderr.empty? ? "Docker failed during syntax check" : syntax_stderr
+  )
+end
+
+if compile_timeout || !syntax_status&.success?
+  return create_response(
+    "compile_error",
+    "",
+    syntax_stderr.empty? ? "Ruby syntax check failed or timed out" : syntax_stderr,
+    nil,
+    nil
+  )
+end
+
     rescue StandardError => e
       return create_response("internal_error", "", e.message)
     end
@@ -193,29 +238,48 @@ def execute_request(request)
     begin
       stdout, stderr, status, timed_out, elapsed =
         run_command(
-          docker_command(file.path, run_name, "/workspace/program.rb"),
+          docker_command(file.path, run_name, RUN_TIMEOUT, "/workspace/program.rb"),
           stdin_data,
           RUN_TIMEOUT,
           run_name
         )
 
-      if timed_out
-        return create_response(
-          "timeout", stdout, stderr, nil, RUN_TIMEOUT * 1000
-        )
-      end
 
-      if status&.success?
-        create_response("success", stdout, stderr, 0, elapsed)
-      else
-        create_response(
-          "runtime_error",
-          stdout,
-          stderr,
-          status&.exitstatus || 1,
-          elapsed
-        )
-      end
+if timed_out
+  return create_response(
+    "timeout", stdout, stderr, nil, RUN_TIMEOUT * 1000
+  )
+end
+
+if stderr.include?("timeout: sending signal")
+  return create_response(
+    "timeout", stdout, stderr, nil, RUN_TIMEOUT * 1000
+  )
+end
+
+if status.nil? ||
+   status.exitstatus.nil? ||
+   status.exitstatus == 125
+
+  return create_response(
+    "internal_error",
+    stdout,
+    stderr.empty? ? "Docker failed during execution" : stderr
+  )
+end
+
+if status.success?
+  create_response("success", stdout, stderr, 0, elapsed)
+else
+  create_response(
+    "runtime_error",
+    stdout,
+    stderr,
+    status.exitstatus,
+    elapsed
+  )
+end
+
     rescue StandardError => e
       create_response("internal_error", "", e.message)
     end
@@ -228,9 +292,20 @@ end
 begin
   request = JSON.parse(STDIN.read)
   response = execute_request(request)
+rescue StandardError => e
+  response = create_response("internal_error", "", e.message)
+end
+
+begin
   puts JSON.generate(response)
-rescue JSON::ParserError => e
-  puts JSON.generate(
-    create_response("internal_error", "", e.message)
-  )
+rescue StandardError => e
+  fallback = {
+    status: "internal_error",
+    stdout: "",
+    stderr: "Failed to encode JSON response: #{e.class}",
+    exit_code: nil,
+    execution_time_ms: nil
+  }
+
+  puts JSON.generate(fallback)
 end
