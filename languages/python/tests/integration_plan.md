@@ -21,7 +21,7 @@ The integration process verifies that the Python module receives execution reque
 
 The Python execution module already contains its main implementation components, including the executable launcher, executor, result handler and Docker sandbox. Task E focuses on validating these components individually and as part of the integrated MPLab platform.
 
-**Current Status:** Integration planning has been prepared. The Python executor and sandbox implementation are present in the repository. Automated Python module testing and final controller integration verification remain pending.
+**Current Status:** The integration plan has been prepared. Shaif has completed the assigned controller integration checks (TC09–TC15), and supporting evidence has been recorded. The remaining automated Python module tests, demonstrations and final verification activities are still in progress.
 
 ## 2. Objectives
 
@@ -68,7 +68,13 @@ languages/python/
 └── tests/
     ├── integration_plan.md
     ├── test_python_module.py
-    └── verify_cpython.sh
+    ├── verify_cpython.sh
+    └── evidence/
+        ├── controller_python_full.txt
+        ├── TC10_network_isolation.txt
+        ├── TC11_invalid_response.txt
+        ├── TC12_launcher_failure.txt
+        └── TC14_container_cleanup.txt
 ```
 
 ### 4.1 File Responsibilities
@@ -212,13 +218,13 @@ The current sandbox implementation includes:
 
 Testing of resource restrictions must be conducted using controlled tests in the approved sandbox. Submitted programs must not be executed directly on the development host.
 
-**Verification Status:** Sandbox implementation is present. Runtime, resource-limit, network-isolation and cleanup verification remain pending.
+**Verification Status:** The sandbox implementation is present. The assigned network-isolation check (TC10) and container-cleanup check (TC14) have passed. Memory-limit enforcement remains pending verification.
 
 ## 8. Test Cases and Responsibilities
 
 The following test cases cover the main Python module requirements and controller integration requirements.
 
-All test cases initially remain marked as `NOT RUN`. Each status must be updated only after the test has been executed and its result verified.
+Each test status is updated only after the relevant test has been executed and its result verified.
 
 ### 8.1 Test Case Assignment
 
@@ -232,13 +238,13 @@ All test cases initially remain marked as `NOT RUN`. Each status must be updated
 | TC06 | Execute a program exceeding the runtime limit | `timeout` | Yashveena, with Maredu supporting sandbox issues | NOT RUN |
 | TC07 | Execute a controlled program exceeding the memory limit | `runtime_error` | Yashveena, with Maredu supporting sandbox issues | NOT RUN |
 | TC08 | Execute a program exceeding the output limit | Output restricted to 64 KB | Yashveena, with Sanchay supporting result handling | NOT RUN |
-| TC09 | Submit an unsupported language through the controller | `unsupported_language` | Shaif | NOT RUN |
-| TC10 | Verify attempted external network access from the sandbox | External network access blocked | Shaif, with Maredu supporting sandbox issues | NOT RUN |
-| TC11 | Verify controller handling of an invalid module response | Controller returns `internal_error` | Shaif, coordinating with Group 2 | NOT RUN |
-| TC12 | Verify controller handling of a missing or non-executable launcher | Controller returns `internal_error` | Shaif, coordinating with Group 2 | NOT RUN |
-| TC13 | Send multiple execution requests concurrently | Requests handled independently | Shaif | NOT RUN |
-| TC14 | Verify temporary container and resource cleanup | No unwanted execution containers remain | Shaif, with Maredu supporting sandbox issues | NOT RUN |
-| TC15 | Verify complete controller-to-Python communication | Valid JSON response returned through the controller | Shaif | NOT RUN |
+| TC09 | Submit an unsupported language through the controller | `unsupported_language` | Shaif | PASS |
+| TC10 | Verify attempted external network access from the sandbox | External network access blocked | Shaif, with Maredu supporting sandbox issues | PASS |
+| TC11 | Verify controller handling of an invalid module response | Controller returns `internal_error` | Shaif, coordinating with Group 2 | PASS |
+| TC12 | Verify controller handling of a missing or non-executable launcher | Controller returns `internal_error` | Shaif, coordinating with Group 2 | PASS |
+| TC13 | Send multiple execution requests concurrently | Requests handled independently | Shaif | PASS |
+| TC14 | Verify temporary container and resource cleanup | No unwanted execution containers remain | Shaif, with Maredu supporting sandbox issues | PASS |
+| TC15 | Verify complete controller-to-Python communication | Valid JSON response returned through the controller | Shaif | PASS |
 | TC16 | Execute the five Python programming demonstrations | All five demonstrations produce their expected results | Yashveena | NOT RUN |
 
 ### 8.2 Test Ownership
@@ -278,15 +284,33 @@ Yashveena is responsible for implementing the Python-specific automated tests in
 - Sanchay supports output capture, error classification, response formatting and TC08 corrections where necessary.
 - Maredu supports executor, launcher, Docker configuration, sandbox resource restrictions and cleanup issues.
 
-### 8.3 Existing Controller Integration Checker
+### 8.3 Evidence Mapping
+
+The following evidence files document the integration tests assigned to Shaif.
+
+| Evidence File | Test Coverage | Recorded Result |
+|---|---|---|
+| `controller_python_full.txt` | TC09, TC13 and TC15 | 11 passed, 0 skipped, 0 failed |
+| `TC10_network_isolation.txt` | TC10 — External network access blocked | PASS |
+| `TC11_invalid_response.txt` | TC11 — Controller handling of invalid JSON response | PASS |
+| `TC12_launcher_failure.txt` | TC12 — Missing and non-executable launcher scenarios | PASS |
+| `TC14_container_cleanup.txt` | TC14 — Temporary Docker container cleanup | PASS |
+
+The full Python-specific controller integration checker completed with 11 passed, 0 skipped and 0 failed checks.
+
+The separate evidence files record the network-isolation, invalid module response, launcher failure and container cleanup tests.
+
+All seven test cases assigned to Shaif (TC09–TC15) have passed.
+
+### 8.4 Existing Controller Integration Checker
 
 Group 2 provides an existing integration testing script:
 
 `controller/tests/integration_check.py`
 
-This script should be reused for appropriate controller-level checks.
+This script was reused for the Python controller integration checks. The full Python-specific run recorded 11 passed, 0 skipped and 0 failed checks.
 
-It already includes checks for:
+It includes checks for:
 
 - `GET /api/languages`.
 - CORS compatibility.
@@ -297,12 +321,12 @@ It already includes checks for:
 - Compilation or syntax errors.
 - Runtime errors.
 - Output limits.
-- Execution timeouts, unless skipped.
+- Execution timeouts.
 - Concurrent execution requests.
 
 The checker also validates the structure and required values of execution responses.
 
-**Important:** The existing controller checker does not independently verify every Python sandbox security requirement. Memory enforcement, network isolation, cleanup and special controller failure scenarios require additional verification.
+**Important:** The existing controller checker does not independently verify every Python sandbox security requirement. Memory enforcement, network isolation, cleanup and special controller failure scenarios require additional verification. TC10, TC11, TC12 and TC14 have separate evidence records.
 
 The Python module automated tests and controller integration tests should complement each other rather than unnecessarily duplicate the same test work.
 
@@ -332,39 +356,45 @@ Relevant documents:
 
 ### Phase 2 — Environment and Module Verification
 
-Prepare the Linux or WSL 2 environment with the required Linux Docker engine and cgroup v2 support.
+The Linux or WSL 2 environment was prepared with the required Docker support.
 
-From the repository root, build the Python Docker image:
+The Python Docker image was built successfully:
 
 ```bash
 docker build -t mplab-cpython-task-c:3.13 languages/python
 ```
 
-Run a raw executor smoke check:
+Direct executor smoke checks were performed for:
+
+- Successful Python execution.
+- Standard input handling.
+- Syntax error handling.
+- Runtime error handling.
+- Empty standard input.
+
+The integrated Python module entry point was also tested using a JSON execution request:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=languages/python python3 -c 'from executor import run_request; print(run_request({"language":"python","source_code":"print(input())","stdin":"hello\n"}))'
+printf '%s' '{"language":"python","source_code":"print(42)","stdin":""}' | languages/python/execute
 ```
 
-Run the integrated Python module entry point:
+The actual launcher returned a valid JSON response containing the five required fields:
 
-```bash
-printf '%s' '{"language":"python","source_code":"print(input())","stdin":"hello\n"}' | languages/python/execute
+```json
+{
+  "status": "success",
+  "stdout": "42\n",
+  "stderr": "",
+  "exit_code": 0,
+  "execution_time_ms": 58
+}
 ```
 
-Expected behaviour:
+The execution time is an example of the observed test output and may vary between runs.
 
-- The module accepts one JSON request.
-- Python source code executes inside the sandbox.
-- Standard input is supplied correctly.
-- The result is returned as one JSON object.
-- The response contains exactly five required fields.
-- The module exits with code 0 after returning its JSON response.
-- No debugging messages are printed to stdout.
+The module exited with code 0 and did not produce unexpected standard error output.
 
-The final verification must confirm the actual output and status rather than relying only on successful command execution.
-
-**Status:** Pending execution and recorded evidence.
+**Status:** Completed successfully. Docker image build, direct executor smoke checks and Python launcher verification were performed.
 
 ### Phase 3 — Automated Python Module Testing
 
@@ -385,50 +415,35 @@ The tests should use the existing executor and result-handler interfaces.
 
 Tests that require Docker must be clearly separated from unit tests that can run without Docker.
 
-**Status:** Automated test implementation pending.
+**Status:** Automated test implementation and recorded results remain pending confirmation.
 
 ### Phase 4 — Controller Integration Testing
 
 **Responsible Member:** Shaif Ahmad Bin Tufail Ahmad
 
-After module verification:
-
-1. Confirm that Docker and the required Python execution image are available.
-2. Build the Group 2 execution controller.
-3. Run the controller integration checker.
-4. Confirm that Python appears as an available language.
-5. Submit Python execution requests through `POST /api/execute`.
-6. Verify successful responses and error classifications.
-7. Verify the five response fields.
-8. Verify standard input and output.
-9. Review any failed or skipped cases.
-10. Coordinate fixes with Maredu, Sanchay or Group 2 where required.
-
-From the repository root, run the Python-specific integration checks:
+The Python-specific controller integration checks were executed from the repository root using:
 
 ```bash
 python3 controller/tests/integration_check.py --lang python --skip-slow
 ```
 
-The `--skip-slow` option skips the five-second timeout scenario.
-
-After the normal checks have been reviewed, run the Python-specific checks without skipping the timeout test:
+The full Python-specific integration check was subsequently executed using:
 
 ```bash
 python3 controller/tests/integration_check.py --lang python
 ```
 
-The controller checker builds the controller automatically when it starts without a supplied URL.
+The full run recorded:
 
-For the full platform integration check, the following command can also be used:
+- 11 passed.
+- 0 skipped.
+- 0 failed.
 
-```bash
-python3 controller/tests/integration_check.py
-```
+Additional isolated checks were performed for network isolation, invalid module response handling, missing and non-executable launcher handling, and temporary container cleanup.
 
-The full platform check tests all connected languages, so results must be interpreted according to which language modules are available.
+The results were recorded in the evidence files listed in Section 8.3.
 
-**Status:** Pending execution and recorded evidence.
+**Status:** Completed. All seven integration test cases assigned to Shaif (TC09–TC15) passed.
 
 ### Phase 5 — Final Verification and Documentation
 
@@ -445,17 +460,15 @@ Responsibilities:
 9. Prepare the final Task E verification summary.
 10. Coordinate the Python module pull request with Group 4.
 
-**Status:** Pending completion of the preceding phases.
+**Status:** In progress. Shaif's assigned controller integration testing and evidence collection are complete. Final Task E verification remains dependent on the remaining assigned tests and outstanding checks.
 
 ## 10. Test Evidence and Result Recording
 
-All test evidence should be organised under:
+All test evidence is organised under:
 
 `languages/python/tests/evidence/`
 
-The evidence directory should use a consistent naming structure.
-
-Example:
+The current evidence directory contains:
 
 ```text
 tests/
@@ -463,25 +476,14 @@ tests/
 ├── test_python_module.py
 ├── verify_cpython.sh
 └── evidence/
-    ├── TC01_successful_execution.txt
-    ├── TC02_syntax_error.txt
-    ├── TC03_runtime_error.txt
-    ├── TC04_standard_input.txt
-    ├── TC05_empty_input.txt
-    ├── TC06_timeout.txt
-    ├── TC07_memory_limit.txt
-    ├── TC08_output_limit.txt
-    ├── TC09_unsupported_language.txt
+    ├── controller_python_full.txt
     ├── TC10_network_isolation.txt
     ├── TC11_invalid_response.txt
     ├── TC12_launcher_failure.txt
-    ├── TC13_concurrent_execution.txt
-    ├── TC14_container_cleanup.txt
-    ├── TC15_controller_integration.txt
-    └── TC16_python_demonstrations/
+    └── TC14_container_cleanup.txt
 ```
 
-The evidence directory is a planned structure and should be created when the first test evidence is collected.
+The combined controller checker output records the results relevant to TC09, TC13 and TC15. The other four files record the additional integration scenarios.
 
 ### 10.1 Required Test Record Information
 
@@ -525,11 +527,11 @@ The two main Task E responsibilities are kept separate:
 
 **Integration and Coordination — Shaif**
 
-Focuses on testing the Python module as part of the integrated MPLab platform.
+Focuses on testing the Python module as part of the integrated MPLab platform, validating controller compatibility, coordinating with Group 2 and documenting integration evidence.
 
 **Automated Testing and Verification — Yashveena**
 
-Focuses on implementing and running the Python-specific automated test suite.
+Focuses on implementing and running the Python-specific automated test suite and verifying the assigned Python execution scenarios.
 
 Both members should communicate test failures and coordinate with Maredu and Sanchay when issues involve their Task C components.
 
@@ -550,28 +552,38 @@ Task E should produce:
 
 ## 13. Current Progress
 
-The following table records the current known progress. It must be updated as implementation and testing continue.
+The following table records the current progress based on the implementation work, integration checks and available test evidence.
 
 | Activity | Current Status |
 |---|---|
 | Review official API Specification v1.1 | Completed for planning |
 | Identify Python module entry point | Completed |
 | Review Group 2 controller integration requirements | Completed for planning |
-| Prepare integration and test plan | Prepared; execution records pending |
+| Prepare integration and test plan | Prepared and updated with Shaif's integration results |
 | Python executor implementation | Main implementation files present |
-| Docker sandbox implementation | Present; final verification pending |
-| Implement automated Python module tests | Pending |
-| Run Python module smoke tests | Pending |
-| Run controller integration checks | Pending |
-| Verify memory and network restrictions | Pending |
-| Verify container cleanup | Pending |
-| Test five Python demonstrations | Pending verification |
-| Record integration evidence | Pending |
-| Complete Task E | Not yet completed |
+| Docker sandbox implementation | Present; selected sandbox checks passed |
+| Build Python Docker image | Completed successfully |
+| Direct Python executor smoke checks | Completed successfully |
+| Python launcher JSON response verification | Completed successfully |
+| Python-specific controller integration checker | 11 passed, 0 skipped, 0 failed |
+| TC09 — Unsupported language handling | PASS |
+| TC10 — Network isolation | PASS |
+| TC11 — Invalid module response handling | PASS |
+| TC12 — Missing/non-executable launcher handling | PASS |
+| TC13 — Concurrent execution | PASS |
+| TC14 — Container cleanup | PASS |
+| TC15 — Controller-to-Python integration | PASS |
+| Shaif's assigned integration testing (TC09–TC15) | Completed |
+| Yashveena's automated Python module tests (TC01–TC08) | Pending confirmation |
+| Memory-limit enforcement | Pending verification |
+| Five Python programming demonstrations (TC16) | Pending confirmation |
+| Final Task E verification summary | Pending |
 
-The implementation and verification statuses must be updated using actual test results.
+The results above cover Shaif's assigned integration checks. They do not establish that Yashveena's automated module tests, the five demonstrations or every resource restriction have been completed.
 
-Task E will only be considered completed after the required tests have been executed, relevant failures have been resolved or documented, and supporting evidence has been reviewed.
+The direct smoke checks also provided additional verification of basic Python execution, syntax error handling, runtime error handling, standard input and empty input. These checks do not replace the separately assigned automated Python module test suite.
+
+Task E will only be considered completed after all assigned tests have been executed, relevant failures have been resolved or documented, and supporting evidence has been reviewed.
 
 ## 14. References
 
