@@ -244,11 +244,14 @@ readStdin()
       request = null;
     }
     const body = await execute(request);
-    process.stdout.write(`${JSON.stringify(body)}\n`);
-    process.exit(0);
+    emitResponse(body);
   })
   .catch((err) => {
-    const body = response("internal_error", "", `MPLab javascript module: ${err.message}`);
-    process.stdout.write(`${JSON.stringify(body)}\n`);
-    process.exit(0);
+    emitResponse(response("internal_error", "", `MPLab javascript module: ${err.message}`));
   });
+
+// process.stdout.write can truncate near 64 KB if we exit before the stream drains
+function emitResponse(body) {
+  fs.writeSync(1, `${JSON.stringify(body)}\n`);
+  process.exit(0);
+}

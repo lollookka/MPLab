@@ -22,7 +22,15 @@ function sendRaw(raw) {
   // launcher is a sh script, on windows it needs git bash's sh
   const cmd = process.platform === "win32" ? "sh" : LAUNCHER;
   const args = process.platform === "win32" ? [LAUNCHER] : [];
-  const r = spawnSync(cmd, args, { input: raw, cwd: REPO_ROOT, env, encoding: "utf8", timeout: 30000 });
+  const r = spawnSync(cmd, args, {
+    input: raw,
+    cwd: REPO_ROOT,
+    env,
+    encoding: "utf8",
+    timeout: 30000,
+    // JSON envelope is larger than 64 KB when stdout is clipped to 64 KB
+    maxBuffer: 10 * 1024 * 1024,
+  });
   assert.strictEqual(r.status, 0, "module should always exit 0");
   return JSON.parse(r.stdout);
 }
