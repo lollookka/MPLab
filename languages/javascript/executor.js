@@ -18,6 +18,8 @@ const RUN_LIMIT_MS = 5_000;
 const MEMORY_LIMIT_MB = 256;
 const NODE_BIN = process.execPath;
 const DOCKER_IMAGE = "node:22-alpine";
+// nobody/nogroup — same idea as languages/ruby (not the host uid, even if controller runs as root)
+const DOCKER_RUN_AS_USER = "65534:65534";
 
 function response(status, stdout = "", stderr = "", exitCode = null, executionTimeMs = null) {
   return { status, stdout, stderr, exit_code: exitCode, execution_time_ms: executionTimeMs };
@@ -48,7 +50,10 @@ function makeCollector() {
       size += part.length;
     },
     text() {
-      return Buffer.concat(chunks).toString("utf8");
+      const buf = Buffer.concat(chunks);
+      let end = Math.min(buf.length, OUTPUT_LIMIT_BYTES);
+      while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
+      return buf.subarray(0, end).toString("utf8");
     },
   };
 }
@@ -101,9 +106,24 @@ function runProcess(cmd, args, stdinText, timeLimitMs, onTimeout) {
   });
 }
 
+function dockerDaemonReady() {
+  const probe = spawnSync("docker", ["info"], { stdio: "ignore", windowsHide: true });
+  return !probe.error && probe.status === 0;
+}
+
+function isDockerClientFailure(run) {
+  if (run.spawnError) return true;
+  const msg = (run.stderr || "").toLowerCase();
+  return (
+    msg.includes("cannot connect to the docker daemon") ||
+    msg.includes("is the docker daemon running") ||
+    msg.includes("docker daemon is not running")
+  );
+}
+
 // same flags as languages/cpp/executor.py
 function dockerArgs(name, dir) {
-  const user = typeof process.getuid === "function" ? `${process.getuid()}:${process.getgid()}` : "node";
+  const user = typeof process.getuid === "function" ? DOCKER_RUN_AS_USER : "node";
   return [
     "run", "--rm", "-i",
     "--name", name,
@@ -120,13 +140,16 @@ function dockerArgs(name, dir) {
     "-v", `${dir}:/code:ro`,
     "-w", "/code",
     DOCKER_IMAGE,
-    // timeout inside the container so container start up time is not counted against the student
+    // busybox timeout caps student CPU time; execution_time_ms still includes docker run overhead
     "timeout", "-s", "KILL", String(RUN_LIMIT_MS / 1000),
     "node", `--max-old-space-size=${MEMORY_LIMIT_MB}`, "main.js",
   ];
 }
 
 async function runInDocker(dir, stdinText) {
+  if (!dockerDaemonReady()) {
+    return { internal: "docker is not available" };
+  }
   const name = `mplab-js-${crypto.randomBytes(6).toString("hex")}`;
   // outer limit is just a safety net in case docker hangs
   const run = await runProcess("docker", dockerArgs(name, dir), stdinText, RUN_LIMIT_MS + 5_000, () => {
@@ -134,6 +157,9 @@ async function runInDocker(dir, stdinText) {
   });
   if (run.spawnError) {
     return { internal: "docker not found" };
+  }
+  if (isDockerClientFailure(run)) {
+    return { internal: "docker is not available" };
   }
   if (run.code === 125) {
     process.stderr.write(`[js-module] docker failed: ${run.stderr}\n`);
@@ -178,7 +204,8 @@ async function execute(request) {
 
   let dir;
   try {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "mplab-js-"));
+    // realpath so host-mode --allow-fs-read matches where Node resolves main.js (macOS /private/var)
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mplab-js-")));
     const file = path.join(dir, "main.js");
     fs.writeFileSync(file, sourceCode, "utf8");
     fs.chmodSync(dir, 0o755); // so the container user can read it on linux
