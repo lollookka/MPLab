@@ -1,0 +1,20 @@
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling serde_path_to_error v0.1.20
+   Compiling serde_json v1.0.154
+   Compiling serde_urlencoded v0.7.1
+   Compiling axum v0.8.9
+   Compiling mplab-controller v0.1.0 (/mnt/c/Users/shaif/OneDrive/Desktop/MPLab/controller)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.61s
+[PASS] GET /api/languages - 10 languages in spec order; available=['c', 'cpp', 'java', 'python', 'go', 'php', 'haskell']
+[PASS] OPTIONS /api/execute (CORS preflight)
+[PASS] GET /api/examples/cpp (404 fallback)
+[PASS] POST /api/execute (unsupported_language)
+[PASS] python:success - 76 ms
+[PASS] python:stdin - 137 ms
+[PASS] python:compile_error - None ms
+[PASS] python:runtime_error - 343 ms
+[PASS] python:output_cap - 82 ms
+[PASS] python:timeout - 5000 ms
+[PASS] concurrency (4 parallel) - across ['python']
+Summary: 11 passed, 0 skipped, 0 failed

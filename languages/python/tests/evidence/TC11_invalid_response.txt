@@ -1,0 +1,17 @@
+﻿Test ID: TC11
+Test: Invalid module response handling
+Date: 14 December 2026
+
+Test setup:
+A temporary MPLAB_ROOT was created with a fake Python execute launcher
+that deliberately returned invalid JSON.
+
+Results:
+- Fake Python launcher available: True
+- HTTP status: 200
+- Controller status: internal_error
+- Error: returned invalid JSON
+- Required five response fields: Present
+- Temporary directory: Cleaned up
+
+Result: PASS
