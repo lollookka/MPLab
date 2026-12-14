@@ -87,6 +87,12 @@ test("reads stdin", () => {
   assert.strictEqual(r.stdout, "hello\n");
 });
 
+test("utf-8 stdout (café) is not corrupted", () => {
+  const r = run('process.stdout.write("café")');
+  assert.strictEqual(r.status, "success");
+  assert.strictEqual(r.stdout, "café");
+});
+
 test("output over 64 KB is cut, still success", () => {
   const r = run('console.log("x".repeat(200000))');
   assert.strictEqual(r.status, "success");

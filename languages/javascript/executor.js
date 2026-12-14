@@ -50,10 +50,7 @@ function makeCollector() {
       size += part.length;
     },
     text() {
-      const buf = Buffer.concat(chunks);
-      let end = Math.min(buf.length, OUTPUT_LIMIT_BYTES);
-      while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
-      return buf.subarray(0, end).toString("utf8");
+      return Buffer.concat(chunks).toString("utf8");
     },
   };
 }
