@@ -62,6 +62,14 @@ test("while(true){} -> timeout (5000 ms)", () => {
   assert.strictEqual(r.execution_time_ms, 5000);
 });
 
+test("busy-wait ~7s -> timeout (5000 ms)", { skip: !HAS_DOCKER && "no docker" }, () => {
+  const r = run("const t=Date.now();while(Date.now()-t<7000){}console.log('done')");
+  assert.strictEqual(r.status, "timeout");
+  assert.strictEqual(r.exit_code, null);
+  assert.strictEqual(r.execution_time_ms, 5000);
+  assert.strictEqual(r.stdout, "");
+});
+
 test('throw new Error("x") -> runtime_error', () => {
   const r = run('throw new Error("x")');
   assert.strictEqual(r.status, "runtime_error");
@@ -86,7 +94,9 @@ test("output over 64 KB is cut, still success", () => {
 });
 
 test("network is blocked", { skip: !HAS_DOCKER && "no docker" }, () => {
-  const r = run('fetch("https://example.com").then(() => console.log("open")).catch(() => console.log("blocked"))');
+  const r = run(
+    'require("net").createConnection(443,"1.1.1.1").on("error",()=>console.log("blocked")).on("connect",()=>console.log("open"))'
+  );
   assert.strictEqual(r.stdout, "blocked\n");
 });
 

@@ -126,6 +126,7 @@ function dockerArgs(name, dir) {
   const user = typeof process.getuid === "function" ? DOCKER_RUN_AS_USER : "node";
   return [
     "run", "--rm", "-i",
+    "--init", // tini as PID 1 so busybox timeout can SIGKILL the node process (not ignored on PID 1)
     "--name", name,
     "--network", "none",
     `--memory=${MEMORY_LIMIT_MB}m`,
