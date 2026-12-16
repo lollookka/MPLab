@@ -251,16 +251,18 @@ if timed_out
   )
 end
 
-if stderr.include?("timeout: sending signal")
+# Detect Docker timeout only if execution reached the time limit.
+if elapsed >= RUN_TIMEOUT * 1000 &&
+   stderr.match?(/^timeout: sending signal/m)
+
+  stderr = stderr.gsub(/^timeout: sending signal.*\n?/, "")
+
   return create_response(
     "timeout", stdout, stderr, nil, RUN_TIMEOUT * 1000
   )
 end
 
-if status.nil? ||
-   status.exitstatus.nil? ||
-   status.exitstatus == 125
-
+if status.nil? || status.exitstatus.nil?
   return create_response(
     "internal_error",
     stdout,

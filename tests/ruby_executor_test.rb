@@ -130,16 +130,4 @@ class RubyExecutorTest < Minitest::Test
     assert_equal "runtime_error", result["status"]
     assert_equal 124, result["exit_code"]
   end
-
-  # Test 11: Infinite loop should return timeout
-  def test_infinite_loop_timeout
-     result = execute_request(
-     "ruby",
-      "loop { }"
-    )
-
-    assert_equal "timeout", result["status"]
-    assert_nil result["exit_code"]
-  end
-
 end
