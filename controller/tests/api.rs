@@ -298,3 +298,34 @@ async fn busy_server_gets_503() {
     // The slot is released after the first request.
     assert_eq!(post(app, body).await.1["status"], "success");
 }
+
+// 11
+#[tokio::test]
+async fn all_ten_languages_route_and_report_available() {
+    let env = Env::new();
+    for (lang, _) in LANGUAGES {
+        let resp = json!({
+            "status": "success",
+            "stdout": lang,
+            "stderr": "",
+            "exit_code": 0,
+            "execution_time_ms": 1,
+        });
+        env.ok_module(lang, &format!("cat >/dev/null; printf '%s\\n' '{resp}'"));
+    }
+
+    let langs = get_languages(env.app()).await;
+    let expected: Vec<Value> = LANGUAGES
+        .iter()
+        .map(|(value, name)| json!({"value": value, "name": name, "available": true}))
+        .collect();
+    assert_eq!(langs, expected);
+
+    for (lang, _) in LANGUAGES {
+        let req = json!({"language": lang, "source_code": "x"}).to_string();
+        let (code, v) = post(env.app(), req).await;
+        assert_eq!(code, StatusCode::OK, "{lang}");
+        assert_eq!(v["status"], "success", "{lang}: {v}");
+        assert_eq!(v["stdout"], lang, "{lang}: {v}");
+    }
+}

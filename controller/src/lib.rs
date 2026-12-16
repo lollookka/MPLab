@@ -205,16 +205,24 @@ async fn run_module(
     _permit: OwnedSemaphorePermit,
 ) -> (Vec<u8>, Vec<u8>, Result<(), String>) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let spawned = Command::new(&path)
-        .current_dir(&root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0) // own group, so the backstop can kill the module's children too
-        .spawn();
-    let mut child = match spawned {
-        Ok(c) => c,
-        Err(e) => return (out, err, Err(format!("could not be started ({e})"))),
+    let mut attempts = 0;
+    let mut child = loop {
+        let spawned = Command::new(&path)
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0) // own group, so the backstop can kill the module's children too
+            .spawn();
+        match spawned {
+            Ok(c) => break c,
+            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::ETXTBSY as i32) && attempts < 10 => {
+                // Parallel test threads creating scripts can leak a write fd across a concurrent fork()+execve().
+                tokio::time::sleep(Duration::from_millis(10 * (attempts as u64 + 1))).await;
+                attempts += 1;
+            }
+            Err(e) => return (out, err, Err(format!("could not be started ({e})"))),
+        }
     };
     let pgid = child.id().map(|id| Pid::from_raw(id as i32));
 

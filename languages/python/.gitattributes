@@ -1,0 +1,2 @@
+tests/verify_cpython.sh text eol=lf
+execute text eol=lf
