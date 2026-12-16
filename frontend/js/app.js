@@ -1,6 +1,8 @@
 // Entry point of the shared MPLab web interface.
-import { registerView, startRouter } from "./router.js";
+import { registerView, startRouter, navigate } from "./router.js";
 import { renderPlayground } from "./views/playground.js";
+import { renderApiCheck } from "./views/api-check.js";
+import { renderUiKit } from "./views/ui-kit.js";
 import { placeholderViews } from "./views/placeholders.js";
 import { compareView } from "./views/compare.js";
 import { health } from "./api.js";
@@ -11,14 +13,21 @@ registerView({ id: "playground", title: "Playground", owner: "Group 3", render: 
 placeholderViews.forEach(registerView);
 registerView(compareView);
 
+// Dev tools (not in the menu; open directly via #/api-check or #/ui-kit).
+registerView({ id: "api-check", title: "API check", owner: "Group 3", nav: false, render: renderApiCheck });
+registerView({ id: "ui-kit", title: "UI kit", owner: "Group 3", nav: false, render: renderUiKit });
+
 // Expose the registry so other groups can add pages from their own script files without editing app.js.
-window.MPLab = { registerView, config };
+window.MPLab = { registerView, navigate, config };
 
 startRouter({
   nav: document.getElementById("nav"),
   container: document.getElementById("view"),
   fallback: "playground",
 });
+
+const buildTagEl = document.getElementById("build-tag");
+if (buildTagEl) buildTagEl.textContent = config.buildTag;
 
 // ---- theme toggle -------------------------------------------------------------------------------
 document.getElementById("theme-toggle").addEventListener("click", () => {

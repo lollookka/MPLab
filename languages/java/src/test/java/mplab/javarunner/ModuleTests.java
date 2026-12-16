@@ -155,7 +155,8 @@ public final class ModuleTests {
         test("compile timeout -> compile_error (null exit & time)", () -> {
             ExecutorConfig fast = ExecutorConfig.fromEnvironment();
             fast.compileTimeLimitMs = 1; // force javac timeout
-            JavaExecutor fastExec = new JavaExecutor(fast);
+            // Use local sandbox here because Docker's `timeout` rounds limits up to whole seconds.
+            JavaExecutor fastExec = new JavaExecutor(fast, new Sandbox.Local(fast.javaHome));
             ExecutionResult r = fastExec.execute(new ExecutionRequest("java",
                     "public class Main { public static void main(String[] a) { System.out.println(1); } }", ""));
             expect(r, ExecutionStatus.COMPILE_ERROR);
@@ -211,18 +212,25 @@ public final class ModuleTests {
         });
         test("docker: compile/run exits 125, 126, 127 -> internal_error", () -> {
             for (int code : new int[] {125, 126, 127}) {
-                JavaExecutor compileErr = new JavaExecutor(new ExecutorConfig(), fakeDockerSandbox(code, 0, 0));
+                JavaExecutor compileErr = new JavaExecutor(new ExecutorConfig(), fakeDockerSandbox(code, 0, 0, ""));
                 ExecutionResult cr = compileErr.execute(new ExecutionRequest("java", "class Main{}", ""));
                 expect(cr, ExecutionStatus.INTERNAL_ERROR);
                 check(cr.exitCode() == null && cr.executionTimeMs() == null,
                         "compile exit " + code + ": exit=" + cr.exitCode() + " time=" + cr.executionTimeMs());
 
-                JavaExecutor runErr = new JavaExecutor(new ExecutorConfig(), fakeDockerSandbox(0, code, 0));
+                JavaExecutor runErr = new JavaExecutor(new ExecutorConfig(),
+                        fakeDockerSandbox(0, code, 0, "docker: Error response from daemon"));
                 ExecutionResult rr = runErr.execute(new ExecutionRequest("java", "class Main{}", ""));
                 expect(rr, ExecutionStatus.INTERNAL_ERROR);
                 check(rr.exitCode() == null && rr.executionTimeMs() == null,
                         "run exit " + code + ": exit=" + rr.exitCode() + " time=" + rr.executionTimeMs());
             }
+        });
+        test("docker: user System.exit(127) -> runtime_error (not internal_error)", () -> {
+            JavaExecutor userExit = new JavaExecutor(new ExecutorConfig(), fakeDockerSandbox(0, 127, 0, ""));
+            ExecutionResult r = userExit.execute(new ExecutionRequest("java", "class Main{}", ""));
+            expect(r, ExecutionStatus.RUNTIME_ERROR);
+            check(Integer.valueOf(127).equals(r.exitCode()), "exit=" + r.exitCode());
         });
         test("docker: slow startup + exit 0 is success, not timeout", () -> {
             ExecutorConfig slowCfg = new ExecutorConfig();
@@ -347,16 +355,39 @@ public final class ModuleTests {
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    public static final class FakeChild {
+        public static void main(String[] args) throws Exception {
+            long sleepMs = Long.parseLong(args[0]);
+            int code = Integer.parseInt(args[1]);
+            String err = args.length > 2 ? args[2] : "";
+            if (sleepMs > 0) {
+                Thread.sleep(sleepMs);
+            }
+            if (!err.isEmpty()) {
+                System.err.println(err);
+            }
+            System.exit(code);
+        }
+    }
+
     private static Sandbox fakeDockerSandbox(int compileExit, int runExit, long runSleepMs) {
+        return fakeDockerSandbox(compileExit, runExit, runSleepMs, "");
+    }
+
+    private static Sandbox fakeDockerSandbox(int compileExit, int runExit, long runSleepMs, String runStderr) {
+        String javaBin = ProcessHandle.current().info().command().orElse("java");
+        String cp = System.getProperty("java.class.path");
         return new Sandbox() {
             @Override public String name() { return "docker"; }
             @Override public Integer timeoutExitCode() { return 124; }
             @Override public Integer memoryKilledExitCode() { return 137; }
             @Override public List<String> command(String tool, List<String> args, Path workDir, boolean writable, long timeoutMs, String containerName) {
-                int code = "javac".equals(tool) ? compileExit : runExit;
-                String sleep = !"javac".equals(tool) && runSleepMs > 0
-                        ? String.format("sleep %.2f; ", runSleepMs / 1000.0) : "";
-                return List.of("sh", "-c", sleep + "exit " + code);
+                boolean isRun = !"javac".equals(tool);
+                int code = isRun ? runExit : compileExit;
+                long sleep = isRun ? runSleepMs : 0;
+                String err = (isRun && runStderr != null) ? runStderr : "";
+                return List.of(javaBin, "-cp", cp, FakeChild.class.getName(),
+                        String.valueOf(sleep), String.valueOf(code), err);
             }
         };
     }

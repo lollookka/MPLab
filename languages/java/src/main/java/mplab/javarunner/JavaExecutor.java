@@ -150,7 +150,7 @@ public final class JavaExecutor implements LanguageExecutor {
                     .stage("compile").stderr(err).exitCode(null).executionTimeMs(null)
                     .compileTimeMs(c.elapsedMs).truncated(c.truncated);
         }
-        if (isSandboxError(c)) {
+        if (isSandboxError(c, false)) {
             String err = (c.stderr + c.stdout).trim();
             String msg = "Docker sandbox error during compilation (exit " + c.exitCode + ")";
             return ExecutionResult.of(ExecutionStatus.INTERNAL_ERROR, msg)
@@ -193,7 +193,7 @@ public final class JavaExecutor implements LanguageExecutor {
                     .executionTimeMs(config.runTimeLimitMs)
                     .message("Program exceeded the time limit of " + config.runTimeLimitMs + " ms");
         }
-        if (isSandboxError(r)) {
+        if (isSandboxError(r, true)) {
             String msg = "Docker sandbox error during execution (exit " + r.exitCode + ")";
             return res.status(ExecutionStatus.INTERNAL_ERROR)
                     .stdout("")
@@ -233,11 +233,21 @@ public final class JavaExecutor implements LanguageExecutor {
         return sandbox.timeoutExitCode() != null && sandbox.timeoutExitCode().equals(o.exitCode);
     }
 
-    private boolean isSandboxError(ProcessRunner.Outcome o) {
+    private boolean isSandboxError(ProcessRunner.Outcome o, boolean isRunStage) {
         if (!"docker".equals(sandbox.name()) || o.exitCode == null) {
             return false;
         }
-        return o.exitCode == 125 || o.exitCode == 126 || o.exitCode == 127;
+        int code = o.exitCode;
+        if (code != 125 && code != 126 && code != 127) {
+            return false;
+        }
+        if (!isRunStage) {
+            return true;
+        }
+        // During the run stage, user code may call System.exit(125..127); only classify as
+        // internal_error when stderr indicates Docker, OCI runtime, or timeout failed.
+        String err = o.stderr == null ? "" : o.stderr;
+        return err.contains("docker:") || err.contains("OCI runtime") || err.contains("timeout:");
     }
 
     /** "2 compilation errors; first at line 3: ';' expected". */
