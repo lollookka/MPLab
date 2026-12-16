@@ -2,12 +2,14 @@
 import { registerView, startRouter } from "./router.js";
 import { renderPlayground } from "./views/playground.js";
 import { placeholderViews } from "./views/placeholders.js";
+import { compareView } from "./views/compare.js";
 import { health } from "./api.js";
 import { config } from "./config.js";
 import { store } from "./dom.js";
 
 registerView({ id: "playground", title: "Playground", owner: "Group 3", render: renderPlayground });
 placeholderViews.forEach(registerView);
+registerView(compareView);
 
 // Expose the registry so other groups can add pages from their own script files without editing app.js.
 window.MPLab = { registerView, config };
