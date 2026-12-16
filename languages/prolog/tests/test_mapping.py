@@ -1,4 +1,6 @@
-"""Part 4 (unit): mapping rules, no Docker needed. Run from the repo root:
+"""Unit tests for request parsing and result mapping (no Docker required).
+
+Run from the repository root:
 
     python3 -m unittest discover -s languages/prolog/tests -v
 """
