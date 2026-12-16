@@ -7,23 +7,24 @@
   <meta name="description" content="MPLab - Multi-Language Programming Lab: write, run and test programs in ten languages.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 
-  <!-- CodeMirror 5 (editor). If the CDN is unreachable the UI falls back to a plain textarea. -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/mode/simple.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/go/go.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/ruby/ruby.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/php/php.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/haskell/haskell.min.js"></script>
+  <!-- CodeMirror 5, kept locally in vendor/ in case the VM has no internet access.
+       If it doesn't load for some reason we fall back to a plain textarea. -->
+  <link rel="stylesheet" href="vendor/codemirror-5.65.16/codemirror.min.css">
+  <script src="vendor/codemirror-5.65.16/codemirror.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/addon/edit/matchbrackets.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/addon/edit/closebrackets.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/addon/selection/active-line.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/addon/mode/simple.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/clike/clike.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/python/python.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/javascript/javascript.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/go/go.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/ruby/ruby.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/xml/xml.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/css/css.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/php/php.min.js"></script>
+  <script src="vendor/codemirror-5.65.16/mode/haskell/haskell.min.js"></script>
 
   <link rel="stylesheet" href="css/styles.css">
   <script>
@@ -64,9 +65,10 @@
 
   <footer class="footer">
     <span>MPLab &middot; Programming Language Paradigms 2026</span>
-    <span>Shared web interface &amp; code editor &mdash; Group 3 &middot; <span id="build-tag">v0.3 (Week 3)</span></span>
+    <span>Shared web interface &amp; code editor &mdash; Group 3 &middot; <span id="build-tag"></span></span>
   </footer>
 
+  <script src="env.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

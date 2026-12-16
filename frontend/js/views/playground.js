@@ -1,5 +1,5 @@
 // Playground view: language picker, code editor, stdin, run, output/errors/details.
-import { LANGUAGES, languageById, fileNameFor } from "../languages.js";
+import { PARADIGMS, languageById, fileNameFor } from "../languages.js";
 import { createEditor } from "../editor.js";
 import { parseDiagnostics } from "../diagnostics.js";
 import { execute, getLanguages, getExamples } from "../api.js";
@@ -28,8 +28,10 @@ export function renderPlayground(container, params) {
   let saveTimer = null;
 
   // ------------------------------------------------------------------ DOM
+  // grouped by paradigm, see PARADIGMS in languages.js
   const langSelect = h("select#lang-select", { "aria-label": "Programming language" },
-    LANGUAGES.map((l) => h("option", { value: l.id }, l.name)));
+    PARADIGMS.map((p) => h("optgroup", { label: p.name },
+      p.ids.map((id) => h("option", { value: id }, languageById(id).name)))));
   langSelect.value = lang.id;
 
   const exampleSelect = h("select#example-select", { "aria-label": "Load an example program", hidden: true });
@@ -190,10 +192,10 @@ export function renderPlayground(container, params) {
     badge.textContent = label;
     resultMsg.textContent = r.message || "";
     const meta = [];
-    if (r.exit_code != null) meta.push("exit " + r.exit_code);
-    if (r.execution_time_ms != null) meta.push("run " + r.execution_time_ms + " ms");
-    if (r.compile_time_ms != null) meta.push("compile " + r.compile_time_ms + " ms");
-    if (r.round_trip_ms != null) meta.push("total " + r.round_trip_ms + " ms");
+    if (r.exit_code !== undefined && r.exit_code !== null) meta.push("exit " + r.exit_code);
+    if (r.execution_time_ms) meta.push("run " + r.execution_time_ms + " ms");
+    if (r.compile_time_ms) meta.push("compile " + r.compile_time_ms + " ms");
+    if (r.round_trip_ms) meta.push("total " + r.round_trip_ms + " ms");
     resultMeta.textContent = meta.join(" · ");
 
     const diags = parseDiagnostics(r.stderr || "");
@@ -290,7 +292,7 @@ export function renderPlayground(container, params) {
   loadExamples();
   getLanguages().then((list) => {
     if (!list) return;
-    availability = new Map(list.map((l) => [l.value, l]));
+    availability = new Map(list.map((l) => [l.id, l]));
     for (const opt of langSelect.options) {
       const a = availability.get(opt.value);
       const base = languageById(opt.value).name;

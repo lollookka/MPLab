@@ -87,6 +87,16 @@ main :-
   },
 ];
 
+// How the language dropdown is grouped. Most of these are really multi-paradigm, so we just
+// went with the paradigm each one is taught under in the course.
+export const PARADIGMS = [
+  { name: "Procedural", ids: ["c", "go"] },
+  { name: "Object-oriented", ids: ["cpp", "java"] },
+  { name: "Scripting (multi-paradigm)", ids: ["python", "javascript", "ruby", "php"] },
+  { name: "Functional", ids: ["haskell"] },
+  { name: "Logic", ids: ["prolog"] },
+];
+
 export function languageById(id) {
   return LANGUAGES.find((l) => l.id === id) || LANGUAGES[2];
 }
