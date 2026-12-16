@@ -59,7 +59,10 @@ def check_response(response):
             return False
 
     elif status == "timeout":
-        if exit_code is not None or time_ms != 5000:
+        if exit_code is not None:
+            return False
+
+        if type(time_ms) not in [int, float] or time_ms != 5000:
             return False
 
     else:
@@ -69,16 +72,21 @@ def check_response(response):
     return True
 
 
-try:
-    response = json.load(sys.stdin)
+def main():
+    try:
+        response = json.load(sys.stdin)
 
-    if check_response(response):
-        print("API Check: PASS")
-        sys.exit(0)
-    else:
-        print("API Check: FAIL")
+        if check_response(response):
+            print("API Check: PASS")
+            sys.exit(0)
+        else:
+            print("API Check: FAIL")
+            sys.exit(1)
+
+    except ValueError:
+        print("Invalid JSON")
         sys.exit(1)
 
-except ValueError:
-    print("Invalid JSON")
-    sys.exit(1)
+
+if __name__ == "__main__":
+    main()

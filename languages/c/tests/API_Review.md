@@ -1,6 +1,6 @@
 # API Specification Review
 
-Prepared by: Saufi Husna (24063606)
+Prepared by: Saufi Husna
 
 ## Request Fields
 
