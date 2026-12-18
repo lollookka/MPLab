@@ -95,7 +95,10 @@ def docker_command(name, workdir, source):
         "-v", f"{workdir}:/code:ro",
         "-w", "/code",
         image_name(),
-        "timeout", "--kill-after=1", str(RUN_LIMIT_S),
+        # --verbose makes `timeout` print "timeout: sending signal ..." to
+        # stderr when the limit is hit, so the mapping can tell a real
+        # timeout from a program that calls halt(124).
+        "timeout", "--verbose", "--kill-after=1", str(RUN_LIMIT_S),
         *swipl_args(source),
     ]
 

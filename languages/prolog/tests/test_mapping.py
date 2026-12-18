@@ -19,6 +19,16 @@ from contract import NO_MAIN_EXIT_CODE, NO_MAIN_MARKER, OUTPUT_LIMIT_BYTES, RunR
 FIELDS = {"status", "stdout", "stderr", "exit_code", "execution_time_ms"}
 
 
+# What `timeout --verbose` and Docker really print (checked in the image).
+TIMEOUT_TERM = "timeout: sending signal TERM to command \u2018swipl\u2019\n".encode()
+TIMEOUT_KILL = "timeout: sending signal KILL to command \u2018swipl\u2019\n".encode()
+NO_IMAGE = b"docker: Error response from daemon: No such image: mplab-prolog:10.1.21\n"
+NO_COMMAND = (b"docker: Error response from daemon: failed to create task for container: "
+              b'exec: "timeout": executable file not found in $PATH\n')
+NO_SWIPL = "timeout: failed to run command \u2018swipl\u2019: No such file or directory\n".encode()
+SWIPL_DENIED = "timeout: failed to run command \u2018swipl\u2019: Permission denied\n".encode()
+
+
 def run(code, out=b"", err=b"", ms=200, **extra):
     return mapping.map_result(RunResult(exit_code=code, stdout=out, stderr=err, elapsed_ms=ms, **extra))
 
@@ -144,9 +154,29 @@ class MapResultTests(unittest.TestCase):
         self.assertEqual(run(7)["exit_code"], 7)
         self.assertEqual(run(7)["status"], "runtime_error")
 
-    def test_exit_124_is_timeout(self):
-        reply = run(124, b"partial", ms=5100)
+    def test_exit_124_from_timeout_is_timeout(self):
+        reply = run(124, b"partial", TIMEOUT_TERM, ms=5100)
+        # The timeout line itself is removed from stderr.
         self.assertEqual(reply, mapping.response("timeout", "partial", "", None, 5000))
+
+    def test_exit_137_after_sigterm_was_ignored_is_timeout(self):
+        reply = run(137, err=TIMEOUT_TERM + TIMEOUT_KILL, ms=6100)
+        self.assertEqual(reply, mapping.response("timeout", "", "", None, 5000))
+
+    def test_halt_124_from_the_program_is_runtime_error(self):
+        reply = run(124, b"before\n", ms=210)
+        self.assertEqual(reply, mapping.response("runtime_error", "before\n", "", 124, 210))
+
+    def test_halt_124_with_full_stderr_before_the_limit_is_runtime_error(self):
+        reply = run(124, err=b"x" * OUTPUT_LIMIT_BYTES, ms=900, stderr_truncated=True)
+        self.assertEqual((reply["status"], reply["exit_code"]), ("runtime_error", 124))
+
+    def test_timeout_with_full_stderr_is_still_timeout(self):
+        # Endless output to stderr: the timeout line is lost past 64 KB,
+        # so the elapsed time decides.
+        reply = run(124, err=b"x" * OUTPUT_LIMIT_BYTES, ms=5200, stderr_truncated=True)
+        self.assertEqual(reply["status"], "timeout")
+        self.assertTrue(reply["stderr"].endswith(mapping.STDERR_CUT_NOTE + "\n"))
 
     def test_host_backstop_is_timeout(self):
         reply = mapping.map_result(RunResult(exit_code=None, timed_out=True, elapsed_ms=8000))
@@ -163,12 +193,20 @@ class MapResultTests(unittest.TestCase):
         self.assertEqual(run(137, ms=6000)["status"], "timeout")
 
     def test_docker_failures_are_internal_error(self):
-        for code in (125, 126, 127):
-            with self.subTest(code=code):
-                reply = run(code, err=b"docker: Error response from daemon: No such image\n")
+        for code, err in ((125, NO_IMAGE), (127, NO_COMMAND), (127, NO_SWIPL), (126, SWIPL_DENIED)):
+            with self.subTest(code=code, err=err):
+                reply = run(code, err=err)
                 self.assertEqual(reply["status"], "internal_error")
                 self.assertIsNone(reply["exit_code"])
-        self.assertIn("docker build", run(125, err=b"No such image")["stderr"])
+        self.assertIn("docker build", run(125, err=NO_IMAGE)["stderr"])
+
+    def test_halt_125_to_127_from_the_program_is_runtime_error(self):
+        for code in (125, 126, 127):
+            with self.subTest(code=code):
+                self.assertEqual(run(code, ms=230), mapping.response("runtime_error", "", "", code, 230))
+                # Output from the program means swipl ran, so Docker did not fail.
+                reply = run(code, b"ran\n", NO_IMAGE, ms=230)
+                self.assertEqual((reply["status"], reply["exit_code"]), ("runtime_error", code))
 
     def test_infra_error_is_internal_error(self):
         reply = mapping.map_result(RunResult(exit_code=None, infra_error="Docker is not installed"))
@@ -177,7 +215,35 @@ class MapResultTests(unittest.TestCase):
     def test_truncated_output_gets_a_note(self):
         reply = run(0, b"a" * OUTPUT_LIMIT_BYTES, stdout_truncated=True)
         self.assertEqual(len(reply["stdout"]), OUTPUT_LIMIT_BYTES)
-        self.assertIn("64 KB", reply["stderr"])
+        self.assertEqual(reply["stderr"], mapping.STDOUT_CUT_NOTE + "\n")
+
+    def test_truncated_stderr_gets_a_note_that_fits(self):
+        reply = run(2, err=b"e" * OUTPUT_LIMIT_BYTES, stderr_truncated=True)
+        self.assertTrue(reply["stderr"].endswith("e\n" + mapping.STDERR_CUT_NOTE + "\n"))
+        self.assertLessEqual(len(reply["stderr"].encode()), OUTPUT_LIMIT_BYTES)
+
+    def test_both_streams_cut_get_both_notes_in_order(self):
+        reply = run(0, b"a" * OUTPUT_LIMIT_BYTES, b"e" * OUTPUT_LIMIT_BYTES,
+                    stdout_truncated=True, stderr_truncated=True)
+        self.assertTrue(reply["stderr"].endswith(
+            mapping.STDOUT_CUT_NOTE + "\n" + mapping.STDERR_CUT_NOTE + "\n"))
+        self.assertLessEqual(len(reply["stderr"].encode()), OUTPUT_LIMIT_BYTES)
+
+    def test_cut_stderr_drops_a_half_character(self):
+        data = ("世" * 30000).encode()[:OUTPUT_LIMIT_BYTES]  # ends mid-character
+        reply = run(0, err=data, stderr_truncated=True)
+        self.assertNotIn("\ufffd", reply["stderr"])
+
+    def test_compile_error_with_cut_stderr_gets_the_note(self):
+        err = b"ERROR: /code/main.pl:1:3: Syntax error: Operator expected\n" + b"e" * OUTPUT_LIMIT_BYTES
+        reply = run(1, err=err[:OUTPUT_LIMIT_BYTES], stderr_truncated=True)
+        self.assertEqual(reply["status"], "compile_error")
+        self.assertTrue(reply["stderr"].endswith(mapping.STDERR_CUT_NOTE + "\n"))
+
+    def test_memory_note_comes_after_the_cut_note(self):
+        reply = run(137, err=b"e" * OUTPUT_LIMIT_BYTES, ms=900, stderr_truncated=True)
+        self.assertTrue(reply["stderr"].endswith(
+            mapping.STDERR_CUT_NOTE + "\n" + mapping.MEMORY_NOTE + "\n"))
 
 
 class ClipTests(unittest.TestCase):

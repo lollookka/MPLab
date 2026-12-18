@@ -23,6 +23,7 @@ EXAMPLES = os.path.join(PROLOG_DIR, "examples")
 FIELDS = {"status", "stdout", "stderr", "exit_code", "execution_time_ms"}
 sys.path.insert(0, PROLOG_DIR)
 from contract import DEFAULT_IMAGE, OUTPUT_LIMIT_BYTES  # noqa: E402
+import mapping  # noqa: E402
 
 IMAGE = os.environ.get("MPLAB_PROLOG_IMAGE", DEFAULT_IMAGE)
 
@@ -191,6 +192,53 @@ class ExtraCases(unittest.TestCase):
         self.assertEqual([r["stdout"] for r in replies], [f"{n}\n" for n in range(6)])
         self.assertEqual(leftover_containers(), [])
         self.assertEqual(set(leftover_dirs()) - before, set())
+
+
+@unittest.skipUnless(docker_ready(), f"Docker or the {IMAGE} image is not available")
+class ProgramExitCodesAndCutOutput(unittest.TestCase):
+    """A program's own halt(124) to halt(127) and halt(137) must not look
+    like a timeout or a Docker failure, and cut stderr must say so."""
+
+    def test_halt_124_to_127_are_runtime_errors_with_that_code(self):
+        for code in (124, 125, 126, 127):
+            with self.subTest(code=code):
+                reply = call(f"main :- write(before), nl, halt({code}).")
+                self.assertEqual((reply["status"], reply["exit_code"], reply["stdout"]),
+                                 ("runtime_error", code, "before\n"))
+                self.assertLess(reply["execution_time_ms"], 5000)
+
+    def test_halt_124_to_127_in_initialization_style(self):
+        for code in (124, 125, 126, 127):
+            with self.subTest(code=code):
+                reply = call(f":- initialization(main).\nmain :- halt({code}).")
+                self.assertEqual((reply["status"], reply["exit_code"]), ("runtime_error", code))
+
+    def test_halt_137_is_runtime_error_with_that_code(self):
+        reply = call("main :- halt(137).")
+        self.assertEqual((reply["status"], reply["exit_code"]), ("runtime_error", 137))
+
+    def test_real_timeout_hides_the_timeout_line(self):
+        reply = call("main :- repeat, fail.")
+        self.assertEqual(reply["status"], "timeout")
+        self.assertNotIn("sending signal", reply["stderr"])
+
+    def test_stderr_over_64kb_is_cut_with_a_note(self):
+        reply = call("main :- forall(between(1, 80000, _), put_char(user_error, e)).")
+        self.assertEqual(reply["status"], "success")
+        self.assertTrue(reply["stderr"].endswith(mapping.STDERR_CUT_NOTE + "\n"))
+        self.assertLessEqual(len(reply["stderr"].encode()), OUTPUT_LIMIT_BYTES)
+
+    def test_both_streams_over_64kb_get_both_notes(self):
+        reply = call("main :- forall(between(1, 80000, _), (put_char(a), put_char(user_error, e))).")
+        self.assertEqual(reply["status"], "success")
+        self.assertEqual(len(reply["stdout"].encode()), OUTPUT_LIMIT_BYTES)
+        self.assertTrue(reply["stderr"].endswith(
+            mapping.STDOUT_CUT_NOTE + "\n" + mapping.STDERR_CUT_NOTE + "\n"))
+
+    def test_endless_stderr_still_times_out(self):
+        reply = call("main :- repeat, put_char(user_error, e), fail.")
+        self.assertEqual(reply["status"], "timeout")
+        self.assertTrue(reply["stderr"].endswith(mapping.STDERR_CUT_NOTE + "\n"))
 
 
 @unittest.skipUnless(docker_ready(), f"Docker or the {IMAGE} image is not available")
