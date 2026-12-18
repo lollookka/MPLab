@@ -1,4 +1,6 @@
-from services.assessment.assessor import assess_submission, sanitize_results_for_student
+import pytest
+
+from services.assessment.assessor import AssessmentValidationError, assess_submission, sanitize_results_for_student
 
 SAMPLE_GRADING = {
     "question_id": 1,
@@ -81,9 +83,31 @@ def test_hidden_failure_message_is_generic():
     assert safe[0]["message"] == "Hidden test case failed."
 
 
-def test_empty_test_list_scores_zero():
+def test_empty_test_list_raises():
     grading = {"question_id": 3, "language": "go", "max_mark": 8, "test_cases": []}
-    out = assess_submission("code", grading, execute_fn=lambda **_k: {"status": "success", "stdout": "", "stderr": ""})
-    assert out["total"] == 0
-    assert out["passed"] == 0
-    assert out["score"] == 0.0
+    with pytest.raises(AssessmentValidationError, match="no test cases"):
+        assess_submission(
+            "code",
+            grading,
+            execute_fn=lambda **_k: {"status": "success", "stdout": "", "stderr": ""},
+        )
+
+
+@pytest.mark.parametrize("bad_mark", [0, -10, 10.5, True])
+def test_invalid_max_mark_raises(bad_mark):
+    grading = {
+        "question_id": 4,
+        "language": "javascript",
+        "max_mark": bad_mark,
+        "test_cases": [
+            {
+                "id": 1,
+                "stdin": "",
+                "expected_stdout": "",
+                "is_hidden": False,
+                "sort_order": 1,
+            }
+        ],
+    }
+    with pytest.raises(AssessmentValidationError, match="max_mark"):
+        assess_submission("code", grading, execute_fn=lambda **_k: {"status": "success", "stdout": "", "stderr": ""})

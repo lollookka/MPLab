@@ -9,8 +9,15 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from services.assessment.compare import outputs_match
+from services.assessment.validation import (
+    AssessmentValidationError,
+    validate_max_mark,
+    validate_test_cases_present,
+)
 
 ExecuteFn = Callable[..., dict[str, Any]]
+
+__all__ = ["AssessmentValidationError", "assess_submission", "sanitize_results_for_student"]
 
 HIDDEN_FAILURE_MESSAGE = "Hidden test case failed."
 
@@ -86,13 +93,14 @@ def assess_submission(
     """
     language = grading.get("language")
     test_cases = grading.get("test_cases")
-    max_mark = grading.get("max_mark")
     if not language or test_cases is None:
-        raise ValueError("grading must include language and test_cases")
-    if max_mark is None:
-        raise ValueError("grading must include max_mark")
+        raise AssessmentValidationError("grading must include language and test_cases")
+    if grading.get("max_mark") is None:
+        raise AssessmentValidationError("grading must include max_mark")
 
+    max_mark = validate_max_mark(grading["max_mark"])
     cases = _sorted_cases(list(test_cases))
+    validate_test_cases_present(cases)
     results: list[dict[str, Any]] = []
     passed_count = 0
     for case in cases:
@@ -107,14 +115,14 @@ def assess_submission(
         results.append(row)
 
     total = len(cases)
-    score = round((passed_count / total) * int(max_mark), 2) if total else 0.0
+    score = round((passed_count / total) * max_mark, 2)
     question_id = grading.get("question_id", grading.get("id"))
 
     return {
         "question_id": question_id,
         "passed": passed_count,
         "total": total,
-        "max_mark": int(max_mark),
+        "max_mark": max_mark,
         "score": score,
         "results": results,
     }

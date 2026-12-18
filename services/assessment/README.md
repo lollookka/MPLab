@@ -5,8 +5,11 @@ Runs lecturer test cases against student code via Group 2's `POST /api/execute` 
 ## Phase A (this folder, initial PR)
 
 - `compare.py` — stdout comparison (LF normalization).
+- `validation.py` — `max_mark` must be a **positive integer** (not bool/float/zero); empty `test_cases` is rejected.
 - `assessor.py` — `assess_submission(source_code, grading, execute_fn=...)` with per-case results and aggregate score.
 - `tests/` — unit tests with **mock** `execute_fn` (no controller or lecturer HTTP).
+
+Invalid grading raises `AssessmentValidationError` (subclass of `ValueError`).
 
 ## Run tests
 
