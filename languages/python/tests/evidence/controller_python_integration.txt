@@ -1,0 +1,14 @@
+   Compiling mplab-controller v0.1.0 (/mnt/c/Users/shaif/OneDrive/Desktop/MPLab/controller)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.81s
+[PASS] GET /api/languages - 10 languages in spec order; available=['c', 'cpp', 'java', 'python', 'javascript', 'go', 'ruby', 'php', 'haskell']
+[PASS] OPTIONS /api/execute (CORS preflight)
+[PASS] GET /api/examples/cpp (404 fallback)
+[PASS] POST /api/execute (unsupported_language)
+[PASS] python:success - 95 ms
+[PASS] python:stdin - 63 ms
+[PASS] python:compile_error - None ms
+[PASS] python:runtime_error - 229 ms
+[PASS] python:output_cap - 64 ms
+[PASS] python:timeout - 5000 ms
+[PASS] concurrency (4 parallel) - across ['python']
+Summary: 11 passed, 0 skipped, 0 failed

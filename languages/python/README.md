@@ -8,6 +8,8 @@
 **Institution:** Universiti Malaya  
 **API Specification:** Version 1.1 (30 November 2026)
 
+---
+
 ## 1. Overview
 
 The Python Execution Module is developed by Group 4 as part of the MPLab multi-language programming platform.
@@ -18,7 +20,7 @@ The Python module receives execution requests from the execution controller deve
 
 This module covers Python Tasks A–E, including language investigation, interpreter installation, execution implementation, programming demonstrations, integration and testing.
 
-**Current Status:** Task A investigation and Task B CPython installation have been documented. Task B has been locally verified using CPython 3.13.18 with Docker. The Task C execution and sandbox implementation is present in the repository. Five Task D demonstration programs are present. Task E integration and automated testing remain in progress. Faculty VM deployment confirmation is still pending.
+**Current Status:** Task A investigation and Task B CPython installation have been documented. Task B has been locally verified using CPython 3.13.18 with Docker. The Task C execution and sandbox implementation is present in the repository, with selected execution and sandbox checks completed. Five Task D demonstration programs have been prepared, with execution evidence recorded. Task E automated testing and controller integration checks have been completed in the WSL development environment. The Python module test suite recorded 22 passed tests, while the latest controller integration checker recorded 11 passed, 0 skipped and 0 failed. Test cases TC01–TC16 have been recorded as passed based on the available test results and reviewed evidence. Final documentation review, GitHub submission and faculty VM deployment confirmation remain outstanding.
 
 ## 2. Group Members and Responsibilities
 
@@ -61,7 +63,8 @@ languages/python/
 │   ├── task_a_evidence/
 │   ├── task_b_evidence/
 │   ├── task_c_handoff.md
-│   └── task_d_documentation.pdf
+│   ├── task_d_documentation.pdf
+│   └── task_d_e_documentation.pdf
 ├── examples/
 │   ├── 01_data_types.py
 │   ├── 02_variable_scope.py
@@ -72,7 +75,15 @@ languages/python/
 └── tests/
     ├── integration_plan.md
     ├── test_python_module.py
-    └── verify_cpython.sh
+    ├── verify_cpython.sh
+    └── evidence/
+        ├── controller_python_full.txt
+        ├── controller_python_integration.txt
+        ├── python_module_tests.txt
+        ├── TC10_network_isolation.txt
+        ├── TC11_invalid_response.txt
+        ├── TC12_launcher_failure.txt
+        └── TC14_container_cleanup.txt
 ```
 
 ### File Responsibilities
@@ -90,12 +101,14 @@ languages/python/
 | `docs/installation.md` | CPython installation and verification (Task B) | Maredu |
 | `docs/task_c_handoff.md` | Task C implementation and integration handoff | Maredu and Sanchay |
 | `docs/task_d_documentation.pdf` | Task D documentation | Yashveena |
+| `docs/task_d_e_documentation.pdf` | Combined Task D and Task E demonstration and testing evidence | Yashveena |
 | `examples/` | Five Python programming demonstrations | Yashveena |
 | `tests/integration_plan.md` | Task E integration plan and test records | Shaif |
-| `tests/test_python_module.py` | Automated Python module tests | Yashveena |
+| `tests/test_python_module.py` | Automated Python module tests | Yashveena (assigned); latest execution recorded by Shaif |
 | `tests/verify_cpython.sh` | CPython installation and environment verification script (Task B) | Maredu |
+| `tests/evidence/` | Automated test and controller integration evidence | Shaif |
 
-**Note:** The presence of an implementation file does not mean that the component has passed its final integration or verification tests. In particular, `tests/test_python_module.py` still requires automated test implementation.
+**Note:** The automated Python module tests have been implemented and executed. The latest recorded run completed with 22 passed tests and no failures. The corresponding test evidence is stored under `tests/evidence/`. The presence of implementation files does not mean that every possible verification requirement has been completed.
 
 ## 4. Requirements and Installation
 
@@ -207,7 +220,7 @@ Performs Python syntax checking and submitted program execution inside the isola
 
 Defines the CPython 3.13.18 image used by the Python execution sandbox.
 
-These implementation components are present in the repository. Final integration and verification are part of Task E.
+These implementation components are present in the repository. Selected execution, integration and sandbox verification activities have been performed and are recorded under Task E.
 
 ## 6. API Request Format
 
@@ -318,7 +331,7 @@ Submitted programs must execute inside the approved isolated environment and mus
 
 The selected sandbox must be verified before the module is considered ready for handling untrusted student submissions.
 
-**Status:** Sandbox implementation is present. Runtime, resource-limit, network-isolation and cleanup verification remain part of Task E.
+**Status:** Sandbox implementation is present. The recorded network-isolation and container-cleanup checks passed. The controlled memory-restriction test returned the expected `runtime_error`, although the precise operating-system out-of-memory mechanism was not independently confirmed. The output restriction test verified a returned output size of exactly 65,536 bytes. Faculty deployment verification remains pending.
 
 ## 9. Task A — Python Language Investigation
 
@@ -415,7 +428,7 @@ The completed module must comply with Group 1's API Specification v1.1.
 
 **Handoff Documentation:** `docs/task_c_handoff.md`
 
-**Status:** Implementation files are present. Final module and integration verification remain pending.
+**Status:** Implementation files are present. Successful execution, error handling and selected sandbox behaviour have been verified through the recorded Task E tests. Final deployment-environment verification remains pending.
 
 ## 12. Task D — Python Programming Concept Demonstrations
 
@@ -444,9 +457,11 @@ Each demonstration should contain:
 
 **Folder:** `examples/`
 
-**Documentation:** `docs/task_d_documentation.pdf`
+**Original Documentation:** `docs/task_d_documentation.pdf`
 
-**Status:** Five demonstration source files and Task D documentation are present. Final execution and evidence requirements should be checked against the assignment.
+**Combined Demonstration and Testing Evidence:** `docs/task_d_e_documentation.pdf`
+
+**Status:** Five demonstration source files and documentation are present. The five demonstration execution records and screenshots in the combined Task D and Task E document have been reviewed and recorded as PASS under TC16 in the Task E integration plan.
 
 ## 13. Task E — Integration and Testing
 
@@ -485,7 +500,7 @@ Responsibilities include:
 
 ### 13.2 Yashveena S. Jayaganthan — Automated Testing and Verification
 
-Responsibilities include:
+Assigned responsibilities include:
 
 1. Implement automated tests for the Python execution module.
 2. Develop tests using the existing executor and result-handler interfaces.
@@ -517,23 +532,45 @@ Responsibilities include:
 - Support execution-limit verification.
 - Assist with temporary resource and container cleanup issues.
 
-### 13.4 Planned Integration Test Cases
+### 13.4 Integration Test Results
 
-| Test Case | Expected Result |
-|---|---|
-| Valid Python program | `success` |
-| Python syntax error | `compile_error` |
-| Python runtime exception | `runtime_error` |
-| Program requiring stdin | Input processed correctly |
-| Empty standard input | Request handled correctly |
-| Program exceeding runtime limit | `timeout` |
-| Program exceeding memory limit | `runtime_error` |
-| Program exceeding output limit | Output restricted to 64 KB |
-| Unsupported language | `unsupported_language` at controller boundary |
-| Attempted network access | Network access blocked |
-| Concurrent execution | Requests handled independently |
-| Temporary resource cleanup | No unwanted resources remain |
-| Controller integration | Standard JSON response returned |
+The Python module integration and testing activities have been performed using the automated Python module test suite, the existing Group 2 controller integration checker and separate integration evidence.
+
+| Test Case | Testing Area | Result |
+|---|---|---|
+| TC01 | Successful Python execution | PASS |
+| TC02 | Syntax error handling | PASS |
+| TC03 | Runtime error handling | PASS |
+| TC04 | Standard input handling | PASS |
+| TC05 | Empty input line handling | PASS |
+| TC06 | Execution timeout | PASS |
+| TC07 | Memory restriction behaviour | PASS |
+| TC08 | Output restriction | PASS |
+| TC09 | Unsupported language handling through the controller | PASS |
+| TC10 | Network isolation | PASS |
+| TC11 | Invalid module response handling | PASS |
+| TC12 | Missing or non-executable launcher handling | PASS |
+| TC13 | Concurrent execution | PASS |
+| TC14 | Temporary container cleanup | PASS |
+| TC15 | Controller-to-Python communication | PASS |
+| TC16 | Five Python programming demonstrations | PASS |
+
+The Python module automated test suite recorded:
+
+- 22 passed.
+- 0 failed.
+
+The latest controller integration checker recorded:
+
+- 11 passed.
+- 0 skipped.
+- 0 failed.
+
+The output restriction test submits 70,000 ASCII characters and verifies that the returned stdout is exactly 65,536 bytes.
+
+The controlled memory restriction test returned the expected `runtime_error`. The test does not independently prove the exact operating-system out-of-memory mechanism.
+
+TC05 supplies a newline (`"\n"`) as stdin. This represents an empty input line, not an empty input stream. The tested integer conversion produces a `ValueError`, which is classified as a runtime error.
 
 ### 13.5 Existing Integration Testing Support
 
@@ -541,49 +578,55 @@ Group 2 provides an existing controller integration checker:
 
 `controller/tests/integration_check.py`
 
-This checker can be used to test the integrated MPLab controller, including:
+The Python-specific checker was executed using:
+
+```bash
+python3 controller/tests/integration_check.py --lang python
+```
+
+The latest execution recorded 11 passed, 0 skipped and 0 failed checks.
+
+The checker covers:
 
 - Language availability.
-- Successful program execution.
+- CORS compatibility and preflight handling.
+- Unsupported language handling.
+- Successful Python execution.
 - Standard input handling.
 - Syntax errors.
 - Runtime errors.
+- Output restrictions.
 - Execution timeouts.
-- Output limits.
-- Concurrent execution.
+- Concurrent execution requests.
 - API response compatibility.
 
-Task E should use the existing controller checker where appropriate instead of unnecessarily duplicating Group 2's controller-level tests.
+The separate Python module automated tests complement the controller checker by testing the module's execution, request validation and result-handler behaviour.
 
-Python-specific automated tests should be implemented separately in `tests/test_python_module.py`.
+The controller checker does not independently verify every Python sandbox security requirement. Network isolation, invalid response handling, launcher failure and container cleanup have separate evidence records.
 
 ### 13.6 Test Evidence
 
-The final testing evidence should include:
+The Task E evidence is stored under:
 
-- Python module test results.
-- Successful Python execution results.
-- Syntax error results.
-- Runtime error results.
-- Standard input results.
-- Execution timeout verification.
-- Resource limit and sandbox verification.
-- JSON request and response compatibility.
-- Controller integration evidence.
-- Concurrent execution results.
-- Temporary resource cleanup results.
+`tests/evidence/`
 
-Each test record should include its test ID, date, expected result, actual result, PASS/FAIL/SKIP status and evidence.
+| Evidence File | Description | Recorded Result |
+|---|---|---|
+| `python_module_tests.txt` | Python module automated test results | 22 passed, 0 failed |
+| `controller_python_integration.txt` | Latest controller integration results | 11 passed, 0 skipped, 0 failed |
+| `controller_python_full.txt` | Earlier controller integration evidence | 11 passed, 0 skipped, 0 failed |
+| `TC10_network_isolation.txt` | Network isolation verification | PASS |
+| `TC11_invalid_response.txt` | Invalid module response handling | PASS |
+| `TC12_launcher_failure.txt` | Missing and non-executable launcher handling | PASS |
+| `TC14_container_cleanup.txt` | Temporary container cleanup verification | PASS |
 
-Tests must not be marked as passed until their actual results have been verified.
+The combined Task D and Task E demonstration document is available at:
 
-**Files:**
+`docs/task_d_e_documentation.pdf`
 
-- `tests/integration_plan.md`
-- `tests/test_python_module.py`
-- `controller/tests/integration_check.py` (existing Group 2 integration checker)
+The document contains the five Python programming demonstrations and their execution evidence.
 
-**Status:** Integration plan prepared. Automated Python module tests and final controller integration verification remain pending.
+**Status:** The recorded automated Python module tests and controller integration checks have passed. TC01–TC16 are recorded as PASS in the integration plan based on the available test results, separate integration evidence and reviewed demonstration records. Final documentation review, review of the final verification summary, GitHub submission and confirmation of the faculty deployment environment remain outstanding.
 
 ## 14. Lecturer Question Management
 
@@ -646,29 +689,35 @@ Lecturer Question Management is maintained separately from the Python execution 
 
 ## 16. Development Status
 
-**Current Phase:** Python Module Implementation and Task E Verification
+**Current Phase:** Task E Testing Completed — Final Documentation and Submission
 
 | Component | Current Status |
 |---|---|
 | Group member responsibilities | Defined |
 | Python development branch | Created and synchronised with main |
 | Python module folder structure | Created |
-| Python module README | Documentation prepared |
+| Python module README | Updated |
 | API Specification v1.1 | Integrated into main |
 | Group 2 execution controller | Integrated into main |
 | Task A investigation | Documentation and evidence present; final review required |
 | Task B CPython installation | Locally verified using CPython 3.13.18 and Docker |
-| Task C Python execution | Implementation files present; final verification pending |
-| Task D demonstrations | Five demonstration source files and documentation present |
-| Task E integration plan | Prepared; testing in progress |
-| Task E automated Python tests | Implementation pending |
-| Task E controller integration | Verification pending |
-| Docker sandbox | Implementation present; resource and security verification pending |
+| Task C Python execution | Implementation files present; selected execution and sandbox checks passed |
+| Task D demonstrations | Five demonstration programs and execution evidence available |
+| Task E integration plan | Updated with TC01–TC16 results |
+| Task E automated Python tests | 22 passed, 0 failed |
+| Task E controller integration | 11 passed, 0 skipped, 0 failed |
+| Python output restriction | Verified at 65,536 bytes |
+| Memory restriction | Expected `runtime_error` received; exact OOM mechanism not independently confirmed |
+| Docker sandbox | Implementation present; selected security and resource checks passed |
 | Faculty VM deployment | Pending Group 10 and faculty IT confirmation |
+| Final Task E verification summary | Prepared; final review pending |
+| Final GitHub submission | Pending |
 
-This README documents the current implementation, responsibilities and development progress. The presence of implementation files does not indicate that all components have passed integration testing.
+The recorded Task E test cases TC01–TC16 have passed based on the available automated test results, controller integration evidence and reviewed demonstration records.
 
-Task E will only be considered completed after the required automated tests, controller integration checks and supporting evidence have been reviewed.
+The development-environment results do not establish that the Python module has been deployed or verified on the approved faculty environment. That confirmation remains pending.
+
+Task E's overall submission still requires final documentation review, review of the final verification summary, GitHub submission and confirmation of the deployment requirement.
 
 ## 17. References
 
@@ -679,6 +728,8 @@ Task E will only be considered completed after the required automated tests, con
 - [Group 2 Controller Integration Checker](../../controller/tests/integration_check.py)
 - [Python Task C Handoff](docs/task_c_handoff.md)
 - [Python Installation Documentation](docs/installation.md)
+- [Original Task D Documentation](docs/task_d_documentation.pdf)
+- [Combined Task D and Task E Evidence](docs/task_d_e_documentation.pdf)
 - [Lecturer Question Management Branch](https://github.com/lollookka/MPLab/tree/group4/lecturer-questions)
 
 ---

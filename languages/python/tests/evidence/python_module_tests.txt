@@ -1,0 +1,27 @@
+test_01_successful_execution (test_python_module.PythonModuleTests.test_01_successful_execution) ... ok
+test_02_syntax_error (test_python_module.PythonModuleTests.test_02_syntax_error) ... ok
+test_03_runtime_error (test_python_module.PythonModuleTests.test_03_runtime_error) ... ok
+test_04_standard_input (test_python_module.PythonModuleTests.test_04_standard_input) ... ok
+test_05_empty_line_input (test_python_module.PythonModuleTests.test_05_empty_line_input) ... ok
+test_06_execution_timeout (test_python_module.PythonModuleTests.test_06_execution_timeout) ... ok
+test_07_memory_restriction (test_python_module.PythonModuleTests.test_07_memory_restriction) ... ok
+test_08_output_restriction (test_python_module.PythonModuleTests.test_08_output_restriction) ... ok
+test_09_unsupported_language (test_python_module.PythonModuleTests.test_09_unsupported_language) ... ok
+test_10_invalid_json_request (test_python_module.PythonModuleTests.test_10_invalid_json_request) ... ok
+test_invalid_field_type (test_python_module.RequestValidationTests.test_invalid_field_type) ... ok
+test_invalid_request_type (test_python_module.RequestValidationTests.test_invalid_request_type) ... ok
+test_missing_required_field (test_python_module.RequestValidationTests.test_missing_required_field) ... ok
+test_oversized_source (test_python_module.RequestValidationTests.test_oversized_source) ... ok
+test_unsupported_language_validation (test_python_module.RequestValidationTests.test_unsupported_language_validation) ... ok
+test_compile_error_response (test_python_module.ResultHandlerTests.test_compile_error_response) ... ok
+test_exactly_five_api_fields (test_python_module.ResultHandlerTests.test_exactly_five_api_fields) ... ok
+test_internal_error_response (test_python_module.ResultHandlerTests.test_internal_error_response) ... ok
+test_runtime_error_response (test_python_module.ResultHandlerTests.test_runtime_error_response) ... ok
+test_success_response (test_python_module.ResultHandlerTests.test_success_response) ... ok
+test_timeout_response (test_python_module.ResultHandlerTests.test_timeout_response) ... ok
+test_unsupported_language_response (test_python_module.ResultHandlerTests.test_unsupported_language_response) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 18.375s
+
+OK
