@@ -1,0 +1,11 @@
+X = hello
+point(A,2) = point(1,B) gives A = 1, B = 2
+date unifies: 16-december-2026
+[H|T] = [a,b,c] gives H = a, T = [b,c]
+foo(1) = foo(2): no
+f(X) = g(X): no
+a \= b: yes
+X == Y (two fresh variables): no
+unify_with_occurs_check(Z, f(Z)): no
+after C1 = shared, C2 = shared
+the original V is still unbound

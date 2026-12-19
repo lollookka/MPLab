@@ -1,0 +1,5 @@
+first colouring: [red,green,blue]
+number of colourings: 6
+pairs that sum to 5: [0+5,1+4,2+3,3+2,4+1,5+0]
+trying colours: red green blue 
+max(7,3) = 7, max(2,9) = 9
