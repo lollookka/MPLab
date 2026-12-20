@@ -76,6 +76,38 @@ class TestInitialisation:
         storage = QuestionStorage(str(tmp_path / "explicit.db"))
         assert storage.db_path == str(tmp_path / "explicit.db")
 
+    def test_shared_env_var_is_mplab_db(self):
+        assert qs.DB_PATH_ENV_VAR == "MPLAB_DB"
+        assert qs.LEGACY_DB_PATH_ENV_VAR == "MPLAB_LECTURER_DB"
+
+    def test_explicit_path_beats_both_env_vars(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("MPLAB_DB", str(tmp_path / "shared.db"))
+        monkeypatch.setenv("MPLAB_LECTURER_DB", str(tmp_path / "legacy.db"))
+        storage = QuestionStorage(str(tmp_path / "explicit.db"))
+        assert storage.db_path == str(tmp_path / "explicit.db")
+
+    def test_mplab_db_beats_legacy_env_var(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("MPLAB_DB", str(tmp_path / "shared.db"))
+        monkeypatch.setenv("MPLAB_LECTURER_DB", str(tmp_path / "legacy.db"))
+        storage = QuestionStorage()
+        assert storage.db_path == str(tmp_path / "shared.db")
+        assert (tmp_path / "shared.db").exists()
+        assert not (tmp_path / "legacy.db").exists()
+
+    def test_legacy_env_var_used_when_mplab_db_unset(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("MPLAB_DB", raising=False)
+        monkeypatch.setenv("MPLAB_LECTURER_DB", str(tmp_path / "legacy.db"))
+        storage = QuestionStorage()
+        assert storage.db_path == str(tmp_path / "legacy.db")
+        assert (tmp_path / "legacy.db").exists()
+
+    def test_default_path_when_no_env_vars(self, monkeypatch):
+        monkeypatch.delenv("MPLAB_DB", raising=False)
+        monkeypatch.delenv("MPLAB_LECTURER_DB", raising=False)
+        # Don't touch the real default file: stop init_db from opening it.
+        monkeypatch.setattr(QuestionStorage, "init_db", lambda self: None)
+        assert QuestionStorage().db_path == qs.DEFAULT_DB_PATH
+
     def test_in_memory_database(self):
         storage = QuestionStorage(":memory:")
         q = make_question(storage, test_cases=[tc(1)])
@@ -582,13 +614,13 @@ class TestMigration:
         assert storage.list_questions() == [
             {
                 "id": 1, "title": "Q1", "description": "D1", "language": "python",
-                "is_archived": False,
+                "max_mark": None, "is_archived": False,
                 "created_at": "2026-12-01T00:00:00+00:00",
                 "updated_at": "2026-12-02T00:00:00+00:00",
             },
             {
                 "id": 3, "title": "Q3", "description": "D3", "language": "cpp",
-                "is_archived": False,
+                "max_mark": None, "is_archived": False,
                 "created_at": "2026-12-03T00:00:00+00:00",
                 "updated_at": "2026-12-03T00:00:00+00:00",
             },
@@ -643,3 +675,149 @@ class TestMigration:
         with pytest.raises(StorageError):
             with storage._transaction() as conn:
                 conn.execute("UPDATE Questions SET is_archived = NULL WHERE id = ?", (q["id"],))
+
+
+# ---------------------------------------------------------------------------
+# max_mark (agreed with Group 5; validated later, not by storage)
+# ---------------------------------------------------------------------------
+class TestMaxMark:
+    def test_create_question_with_max_mark(self, storage):
+        q = make_question(storage, max_mark=10)
+        assert q["max_mark"] == 10
+        assert storage.get_question(q["id"])["max_mark"] == 10
+
+    def test_max_mark_defaults_to_none(self, storage):
+        q = make_question(storage)
+        assert q["max_mark"] is None
+        assert storage.get_question(q["id"])["max_mark"] is None
+
+    def test_max_mark_returned_everywhere(self, storage):
+        q = make_question(storage, test_cases=[tc(1)], max_mark=5)
+        assert storage.get_question(
+            q["id"], include_test_cases=True, include_hidden=True
+        )["max_mark"] == 5
+        assert [x["max_mark"] for x in storage.list_questions()] == [5]
+        assert storage.archive_question(q["id"])["max_mark"] == 5
+        assert storage.list_questions(include_archived=True)[0]["max_mark"] == 5
+
+    def test_update_max_mark(self, storage):
+        q = make_question(storage, test_cases=[tc(1)], max_mark=10)
+        updated = storage.update_question(q["id"], max_mark=20)
+        assert updated["max_mark"] == 20
+        assert updated["title"] == q["title"]
+        assert storage.get_question(q["id"])["max_mark"] == 20
+        assert storage.list_test_cases(q["id"], include_hidden=True) == q["test_cases"]
+
+    def test_update_sets_max_mark_on_question_without_one(self, storage):
+        q = make_question(storage)
+        assert storage.update_question(q["id"], max_mark=7)["max_mark"] == 7
+
+    def test_update_without_max_mark_keeps_it(self, storage):
+        q = make_question(storage, max_mark=10)
+        assert storage.update_question(q["id"], title="Renamed")["max_mark"] == 10
+
+    def test_storage_does_not_validate_max_mark(self, storage):
+        # Validation (positive integer) is question_validation.py's job.
+        assert make_question(storage, max_mark=0)["max_mark"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Migration of databases created before max_mark
+# ---------------------------------------------------------------------------
+# Schema with is_archived but without max_mark.
+PRE_MAX_MARK_SCHEMA = PHASE1_SCHEMA.replace(
+    "    language    TEXT NOT NULL,\n",
+    "    language    TEXT NOT NULL,\n    is_archived BOOLEAN NOT NULL DEFAULT 0,\n",
+)
+
+
+@pytest.fixture
+def pre_max_mark_db(tmp_path):
+    """A database with is_archived but no max_mark, with data and an ID gap."""
+    path = tmp_path / "pre_max_mark.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(PRE_MAX_MARK_SCHEMA)
+        conn.executemany(
+            "INSERT INTO Questions "
+            "(id, title, description, language, is_archived, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (1, "Q1", "D1", "python", 0, "2026-12-01T00:00:00+00:00", "2026-12-02T00:00:00+00:00"),
+                (2, "Q2", "D2", "c", 0, "2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00"),
+                (3, "Q3", "D3", "cpp", 1, "2026-12-03T00:00:00+00:00", "2026-12-03T00:00:00+00:00"),
+            ],
+        )
+        conn.execute("DELETE FROM Questions WHERE id = 2")  # leaves an ID gap
+        conn.executemany(
+            "INSERT INTO Test_Cases (id, question_id, stdin, expected_stdout, is_hidden, sort_order) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (10, 1, "1 2\n", "3\n", 0, 2),
+                (11, 1, "5 5\n", "10\n", 1, 1),
+                (12, 3, "", "hi\n", 0, 1),
+            ],
+        )
+    conn.close()
+    return path
+
+
+class TestMaxMarkMigration:
+    def test_migration_adds_max_mark(self, pre_max_mark_db):
+        assert "is_archived" in _columns(pre_max_mark_db)
+        assert "max_mark" not in _columns(pre_max_mark_db)
+        QuestionStorage(str(pre_max_mark_db))
+        assert "max_mark" in _columns(pre_max_mark_db)
+
+    def test_existing_questions_intact_with_null_max_mark(self, pre_max_mark_db):
+        storage = QuestionStorage(str(pre_max_mark_db))
+        assert storage.list_questions(include_archived=True) == [
+            {
+                "id": 1, "title": "Q1", "description": "D1", "language": "python",
+                "max_mark": None, "is_archived": False,
+                "created_at": "2026-12-01T00:00:00+00:00",
+                "updated_at": "2026-12-02T00:00:00+00:00",
+            },
+            {
+                "id": 3, "title": "Q3", "description": "D3", "language": "cpp",
+                "max_mark": None, "is_archived": True,
+                "created_at": "2026-12-03T00:00:00+00:00",
+                "updated_at": "2026-12-03T00:00:00+00:00",
+            },
+        ]
+
+    def test_ids_and_test_cases_preserved(self, pre_max_mark_db):
+        storage = QuestionStorage(str(pre_max_mark_db))
+        assert storage.list_test_cases(1, include_hidden=True) == [
+            {"id": 11, "question_id": 1, "stdin": "5 5\n", "expected_stdout": "10\n",
+             "is_hidden": True, "sort_order": 1},
+            {"id": 10, "question_id": 1, "stdin": "1 2\n", "expected_stdout": "3\n",
+             "is_hidden": False, "sort_order": 2},
+        ]
+        assert [t["id"] for t in storage.list_test_cases(3)] == [12]
+        with pytest.raises(QuestionNotFoundError):
+            storage.get_question(2)
+        assert make_question(storage)["id"] == 4  # AUTOINCREMENT counter survives
+
+    def test_migrated_question_max_mark_can_be_set(self, pre_max_mark_db):
+        storage = QuestionStorage(str(pre_max_mark_db))
+        assert storage.update_question(1, max_mark=10)["max_mark"] == 10
+
+    def test_migration_is_idempotent(self, pre_max_mark_db):
+        storage = QuestionStorage(str(pre_max_mark_db))
+        storage.update_question(1, max_mark=10)
+        again = QuestionStorage(str(pre_max_mark_db))
+        again.init_db()
+        assert _columns(pre_max_mark_db).count("max_mark") == 1
+        assert again.get_question(1)["max_mark"] == 10  # not reset to None
+        assert [t["id"] for t in again.list_test_cases(1, include_hidden=True)] == [11, 10]
+
+    def test_phase1_database_gets_both_columns(self, phase1_db):
+        QuestionStorage(str(phase1_db))
+        cols = _columns(phase1_db)
+        assert cols.count("is_archived") == 1
+        assert cols.count("max_mark") == 1
+
+    def test_new_database_has_max_mark(self, tmp_path):
+        path = tmp_path / "new.db"
+        QuestionStorage(str(path))
+        assert "max_mark" in _columns(path)

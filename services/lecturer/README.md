@@ -80,6 +80,7 @@ Each question contains the following information:
 - Question title.
 - Question description.
 - Required programming language.
+- Maximum mark (`max_mark`).
 - Archive status (`is_archived`).
 - Associated test cases.
 - Creation and modification timestamps where applicable.
@@ -133,6 +134,8 @@ Permanent deletion is a separate operation and requires an agreed data-retention
 SQLite is used for persistent question and test-case storage.
 
 Other groups must communicate with the lecturer service through its agreed API rather than accessing the SQLite database directly.
+
+The class uses one shared SQLite database file. The storage layer picks its path in this order: the `db_path` argument, the `MPLAB_DB` environment variable, the legacy `MPLAB_LECTURER_DB` environment variable, then the default file `services/lecturer/lecturer_questions.db`.
 
 The execution API maintained by Group 1 does not define the lecturer question endpoints. These endpoints are documented separately in this README.
 
@@ -250,6 +253,7 @@ Group 5 confirmed that an integer primary key is suitable for identifying questi
 | `title` | TEXT | Required | Question title displayed in the interface |
 | `description` | TEXT | Required | Programming problem statement |
 | `language` | TEXT | Required | Required programming language |
+| `max_mark` | INTEGER | Nullable in the database; positive integer, to be required by validation | Maximum mark for the question, agreed with Group 5 and returned in the grading response |
 | `is_archived` | BOOLEAN | Required, default `False` | Indicates whether the question is archived |
 | `created_at` | TIMESTAMP | Optional | Question creation timestamp |
 | `updated_at` | TIMESTAMP | Optional | Last modification timestamp |
@@ -258,7 +262,7 @@ The `id` field is referenced by Group 5's assessment component and Group 6's sub
 
 No additional slug is required.
 
-**Migration requirement:** Existing question records must be preserved when adding `is_archived`. Existing records should default to `False`, and their question IDs and associated test cases must remain unchanged.
+**Migration requirement:** Existing question records must be preserved when adding `is_archived`. Existing records should default to `False`, and their question IDs and associated test cases must remain unchanged. The same applies when adding `max_mark`: existing records get `NULL`, with IDs and test cases unchanged.
 
 ### 7.2 Test Cases Table
 
@@ -288,6 +292,7 @@ id (PK)
 title
 description
 language
+max_mark
 is_archived
 created_at
 updated_at
@@ -367,6 +372,7 @@ Example request:
   "title": "Add Two Numbers",
   "description": "Read two numbers and print their sum.",
   "language": "python",
+  "max_mark": 10,
   "test_cases": [
     {
       "stdin": "5 10\n",
@@ -485,7 +491,7 @@ For questions that are simply no longer relevant, archiving should be used inste
 
 This endpoint is intended for Group 5's assessment service.
 
-It returns the complete question information and all associated test cases, including:
+It returns the complete question information, including the question's `max_mark`, and all associated test cases, including:
 
 - Test-case IDs.
 - Question IDs.
@@ -502,6 +508,7 @@ Example response:
   "title": "Add Two Numbers",
   "description": "Read two numbers and print their sum.",
   "language": "python",
+  "max_mark": 10,
   "test_cases": [
     {
       "id": 10,
@@ -573,6 +580,7 @@ Group 5 has provided the following requirements:
 - Integer question IDs using SQLite autoincrement are acceptable.
 - Assessment and Group 6 submissions will reference `question_id`.
 - Question records require `id`, `title`, `description` and `language`.
+- Each question has a `max_mark` (positive integer), returned in the grading response.
 - Test cases require `id`, `question_id`, `stdin`, `expected_stdout`, `is_hidden` and `sort_order`.
 - Assessment retrieves grading information through `GET /api/questions/{id}/grading`.
 - Assessment must run both visible and hidden test cases.
@@ -693,6 +701,7 @@ The lecturer question management component will be tested using automated tests 
 | Test Case | Expected Result |
 |---|---|
 | Open an existing database without `is_archived` | Migration adds the archive field |
+| Open an existing database without `max_mark` | Migration adds a nullable `max_mark`; IDs and test cases unchanged |
 | Migrate existing questions | Existing questions remain intact |
 | Check migrated archive status | Existing questions default to `False` |
 | Check question IDs after migration | Original IDs remain unchanged |
@@ -740,11 +749,11 @@ python -m pytest services/lecturer/tests -v
 
 Result:
 
-- 75 tests collected.
-- 75 tests passed.
+- 94 tests collected.
+- 94 tests passed.
 - 0 failures.
 - 0 errors.
-- Execution time: 2.63 seconds.
+- Execution time: 2.69 seconds.
 - Environment: Python 3.14.3.
 
 The suite covers storage CRUD, hidden-test retrieval, archiving, and migration. These are storage tests, not evidence that the full lecturer service or its integrations are complete. Validation, service/query behavior, student-safe response filtering and cross-group integration still require implementation and tests.
@@ -801,7 +810,7 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 | Hidden-test filtering and deterministic ordering | Implemented for question-with-cases and test-case-list retrieval; `get_test_case()` returns a complete internal record |
 | Storage interface documentation (`INTERFACE.md`) | Updated with defaults and hidden-output security guidance |
 | Storage test fixture (`conftest.py`) | Implemented |
-| Lecturer storage tests | 75 passed locally on Python 3.14.3 |
+| Lecturer storage tests | 94 passed locally on Python 3.14.3 |
 | Question validation (`question_validation.py`) | Not implemented; validation contract and error interface need definition |
 | Question service (`question_service.py`) | Not implemented; routes, service signatures and error mapping need definition |
 | Question queries (`question_queries.py`) | Not implemented; student and grading response contracts need confirmation |

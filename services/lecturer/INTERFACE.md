@@ -16,14 +16,16 @@ from services.lecturer.question_storage import (
     QuestionNotFoundError, TestCaseNotFoundError,
 )
 
-storage = QuestionStorage()              # uses $MPLAB_LECTURER_DB, else services/lecturer/lecturer_questions.db
+storage = QuestionStorage()              # uses $MPLAB_DB, else $MPLAB_LECTURER_DB (legacy), else services/lecturer/lecturer_questions.db
 storage = QuestionStorage("/tmp/x.db")   # explicit file
 storage = QuestionStorage(":memory:")    # in-memory, for tests
 ```
 
+**Database path**, in order of priority: the `db_path` argument, then `MPLAB_DB` (the one shared MPLab SQLite file, agreed by the class), then `MPLAB_LECTURER_DB` (legacy name, still supported), then the default file `services/lecturer/lecturer_questions.db`.
+
 `QuestionStorage(db_path: str | None = None)` creates the tables if they don't exist (`init_db()` is idempotent and runs automatically). Each call opens its own connection with `PRAGMA foreign_keys = ON`, so you can share one instance across requests. The `pytest` fixture `storage` in `tests/conftest.py` gives you a fresh temporary DB.
 
-**Database migration:** Existing question records must remain available after the archive field is introduced. Existing questions should default to `is_archived=False` during migration. The migration must preserve existing question IDs and test cases. This happens automatically: creating a `QuestionStorage` on an older database file adds the column.
+**Database migration:** Existing question records must remain available after the archive field is introduced. Existing questions should default to `is_archived=False` during migration. The migration must preserve existing question IDs and test cases. This happens automatically: creating a `QuestionStorage` on an older database file adds the column. In the same way, a database without `max_mark` gets a nullable `max_mark` column; existing questions get `max_mark=None`, and their IDs and test cases are preserved.
 
 ## Return formats
 
@@ -35,6 +37,7 @@ storage = QuestionStorage(":memory:")    # in-memory, for tests
     "title": "Add Two Numbers",
     "description": "Read two numbers and print their sum.",
     "language": "python",
+    "max_mark": 10,          # int, or None if not set
     "is_archived": False,
     "created_at": "2026-12-05T13:45:00+00:00",   # ISO 8601 UTC string
     "updated_at": "2026-12-05T13:45:00+00:00",
@@ -45,6 +48,8 @@ storage = QuestionStorage(":memory:")    # in-memory, for tests
 `is_archived` is a Python bool:
 - `False`: The question is active and available for new submissions.
 - `True`: The question is archived and unavailable for new submissions.
+
+`max_mark` (agreed with Group 5) is the question's maximum mark, a positive integer, returned in the grading response. Storage stores it as given and does not validate it; validation will require it later.
 
 **Test-case dict**
 
@@ -80,10 +85,10 @@ Catch `NotFoundError` **before** `StorageError`.
 
 | Method | Parameters | Returns | Raises |
 |---|---|---|---|
-| `create_question(title, description, language, test_cases=None)` | `title: str`, `description: str`, `language: str`, `test_cases: list[dict] \| None` (each with `stdin`, `expected_stdout`, `is_hidden`, `sort_order`) | Question dict **with** `test_cases`. New questions default to `is_archived=False`. Atomic: if any test case fails, nothing is saved | `StorageError` |
+| `create_question(title, description, language, test_cases=None, max_mark=None)` | `title: str`, `description: str`, `language: str`, `test_cases: list[dict] \| None` (each with `stdin`, `expected_stdout`, `is_hidden`, `sort_order`), `max_mark: int \| None` | Question dict **with** `test_cases`. New questions default to `is_archived=False`. Atomic: if any test case fails, nothing is saved | `StorageError` |
 | `get_question(question_id, include_test_cases=False, include_hidden=False)` | `question_id: int`, `include_test_cases: bool`, `include_hidden: bool` (filters hidden test cases out of the list) | Question dict, including archived questions. `test_cases` included only if `include_test_cases=True` | `QuestionNotFoundError`, `StorageError` |
 | `list_questions(include_archived=False)` | `include_archived: bool` | `list[question dict]` ordered by `id`, without test cases. Excludes archived questions by default; includes them when `True`. `[]` if none | `StorageError` |
-| `update_question(question_id, *, title=None, description=None, language=None)` | Keyword-only; `None` = leave unchanged | Updated question dict (no `test_cases`). ID never changes, test cases are **not** touched, `updated_at` refreshed | `QuestionNotFoundError`, `StorageError` |
+| `update_question(question_id, *, title=None, description=None, language=None, max_mark=None)` | Keyword-only; `None` = leave unchanged | Updated question dict (no `test_cases`). ID never changes, test cases are **not** touched, `updated_at` refreshed | `QuestionNotFoundError`, `StorageError` |
 | `archive_question(question_id)` | `question_id: int` | Updated question dict with `is_archived=True`. Does not delete the question or its test cases. Archiving an already archived question (or unarchiving an active one) changes nothing; `updated_at` is refreshed only when the status changes | `QuestionNotFoundError`, `StorageError` |
 | `unarchive_question(question_id)` | `question_id: int` | Updated question dict with `is_archived=False` | `QuestionNotFoundError`, `StorageError` |
 | `delete_question(question_id)` | `question_id: int` | `None`. Permanent deletion is only permitted after confirming that no submissions reference the question. Use archiving instead for questions with existing submissions | `QuestionNotFoundError`, `StorageError` |
