@@ -1,20 +1,22 @@
 // Data layer for the Exercises and Lecturer pages.
-// Aligned with Group 6's finalized /api/submissions contract and SQLite schema.
+// Aligned with Group 4's /api/questions contract and Group 6's /api/submissions contract.
 //
 // Works in two modes (picked automatically on first call, or forced via window.MPLAB_ENV.demoData):
 //   "api"  - backend endpoints exist: requests go directly to /api/...
-//   "demo" - endpoints not live yet: exercises & submissions stored in localStorage using the
-//            exact same field names as Group 6's schema, with tests executed via /api/execute.
+//   "demo" - endpoints not live yet: questions & submissions stored in localStorage using the
+//            exact same field names as Group 4 & Group 6 schemas, with tests executed via /api/execute.
 import { api } from "../../js/api.js";
 import * as demo from "./demo.js";
 
 export const ENDPOINTS = {
-  exercises: "/exercises",                                       // GET list, POST create (G4)
-  exercise: (id) => `/exercises/${id}`,                          // GET one, PUT update, DELETE (G4)
-  submissions: "/submissions",                                   // GET list, POST submit (G6)
+  questions: "/questions",                                        // GET list, POST create (G4)
+  question: (id) => `/questions/${id}`,                           // GET one, PUT update, DELETE (G4)
+  archiveQuestion: (id) => `/questions/${id}/archive`,            // POST empty body (G4)
+  unarchiveQuestion: (id) => `/questions/${id}/unarchive`,        // POST empty body (G4)
+  submissions: "/submissions",                                    // GET list, POST submit (G6)
   submission: (id, role) => `/submissions/${id}` + (role ? `?role=${encodeURIComponent(role)}` : ""),
-  retest: (id) => `/submissions/${id}/retest`,                   // POST empty body (G6 + G5)
-  feedback: (id) => `/submissions/${id}/feedback`,               // PATCH { mark, feedback } (G6)
+  retest: (id) => `/submissions/${id}/retest`,                    // POST empty body (G6 + G5)
+  feedback: (id) => `/submissions/${id}/feedback`,                // PATCH { mark, feedback } (G6)
 };
 
 let modePromise = null;
@@ -26,8 +28,8 @@ export function dataMode() {
     if (forced === true) modePromise = Promise.resolve("demo");
     else if (forced === false) modePromise = Promise.resolve("api");
     else {
-      modePromise = api.get(ENDPOINTS.exercises).then((res) =>
-        res.ok && (Array.isArray(res.data) || Array.isArray(res.data?.exercises)) ? "api" : "demo");
+      modePromise = api.get(ENDPOINTS.questions).then((res) =>
+        res.ok && (Array.isArray(res.data) || Array.isArray(res.data?.questions)) ? "api" : "demo");
     }
   }
   return modePromise;
@@ -35,28 +37,86 @@ export function dataMode() {
 
 const list = (data, key) => (Array.isArray(data) ? data : data?.[key] || []);
 
-// ---- exercises (Group 4) -----------------------------------------------------------------------
+// ---- questions (Group 4 finalized contract) ----------------------------------------------------
 
-export async function listExercises() {
-  if ((await dataMode()) === "demo") return demo.listExercises();
-  const res = await api.get(ENDPOINTS.exercises);
-  return { ...res, data: res.ok ? list(res.data, "exercises") : null };
+/**
+ * GET /api/questions[?include_archived=true]
+ */
+export async function listQuestions({ include_archived = false } = {}) {
+  if ((await dataMode()) === "demo") return demo.listQuestions({ include_archived });
+  const query = include_archived ? "?include_archived=true" : "";
+  const res = await api.get(ENDPOINTS.questions + query);
+  return { ...res, data: res.ok ? list(res.data, "questions") : null };
 }
 
-export async function getExercise(id) {
-  if ((await dataMode()) === "demo") return demo.getExercise(id);
-  return api.get(ENDPOINTS.exercise(id));
+/**
+ * GET /api/questions/{id}[?include_hidden=true]
+ */
+export async function getQuestion(id, { include_hidden = false } = {}) {
+  if ((await dataMode()) === "demo") return demo.getQuestion(id, { include_hidden });
+  const query = include_hidden ? "?include_hidden=true" : "";
+  const res = await api.get(ENDPOINTS.question(id) + query);
+  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
 }
 
-export async function saveExercise(exercise) {
-  if ((await dataMode()) === "demo") return demo.saveExercise(exercise);
-  return exercise.id ? api.put(ENDPOINTS.exercise(exercise.id), exercise) : api.post(ENDPOINTS.exercises, exercise);
+/**
+ * POST /api/questions (create) or PUT /api/questions/{id} (update)
+ * Always sends max_mark and 1-based sort_order on every test case.
+ */
+export async function saveQuestion(question) {
+  const payload = {
+    title: String(question.title ?? "").trim(),
+    description: String(question.description ?? "").trim(),
+    language: question.language,
+    max_mark: Number(question.max_mark),
+    test_cases: (question.test_cases || []).map((t, i) => ({
+      ...(t.id != null ? { id: t.id } : {}),
+      stdin: String(t.stdin ?? ""),
+      expected_stdout: String(t.expected_stdout ?? ""),
+      is_hidden: Boolean(t.is_hidden),
+      sort_order: i + 1,
+    })),
+  };
+  if ((await dataMode()) === "demo") {
+    return demo.saveQuestion({ ...payload, id: question.id ?? null, is_archived: Boolean(question.is_archived) });
+  }
+  const res = question.id
+    ? await api.put(ENDPOINTS.question(question.id), payload)
+    : await api.post(ENDPOINTS.questions, payload);
+  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
 }
 
-export async function deleteExercise(id) {
-  if ((await dataMode()) === "demo") return demo.deleteExercise(id);
-  return api.del(ENDPOINTS.exercise(id));
+/**
+ * POST /api/questions/{id}/archive (no request body; returns updated question JSON)
+ */
+export async function archiveQuestion(id) {
+  if ((await dataMode()) === "demo") return demo.archiveQuestion(id);
+  const res = await api.post(ENDPOINTS.archiveQuestion(id));
+  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
 }
+
+/**
+ * POST /api/questions/{id}/unarchive (no request body; returns updated question JSON)
+ */
+export async function unarchiveQuestion(id) {
+  if ((await dataMode()) === "demo") return demo.unarchiveQuestion(id);
+  const res = await api.post(ENDPOINTS.unarchiveQuestion(id));
+  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
+}
+
+/**
+ * DELETE /api/questions/{id}
+ */
+export async function deleteQuestion(id) {
+  if ((await dataMode()) === "demo") return demo.deleteQuestion(id);
+  return api.del(ENDPOINTS.question(id));
+}
+
+// Backwards-compatible aliases
+export const listExercises = listQuestions;
+export const getExercise = getQuestion;
+export const saveExercise = saveQuestion;
+export const deleteExercise = deleteQuestion;
 
 // ---- submissions (Group 6 finalized contract) --------------------------------------------------
 
@@ -70,12 +130,13 @@ export async function submitSolution({ exercise, student_id, student, language, 
   if ((await dataMode()) === "demo") {
     return demo.submitSolution({ exercise, student_id: sid, language, source_code }, onProgress);
   }
-  return api.post(ENDPOINTS.submissions, {
+  const res = await api.post(ENDPOINTS.submissions, {
     student_id: sid,
     question_id: qid,
     language,
     source_code,
   });
+  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
 }
 
 /**
@@ -105,7 +166,8 @@ export async function listSubmissions(filter = {}) {
  */
 export async function getSubmission(id, { role = "student" } = {}) {
   if ((await dataMode()) === "demo") return demo.getSubmission(id, { role });
-  return api.get(ENDPOINTS.submission(id, role));
+  const res = await api.get(ENDPOINTS.submission(id, role));
+  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
 }
 
 /**
@@ -113,7 +175,8 @@ export async function getSubmission(id, { role = "student" } = {}) {
  */
 export async function retestSubmission(id, onProgress) {
   if ((await dataMode()) === "demo") return demo.rerunSubmission(id, onProgress);
-  return api.post(ENDPOINTS.retest(id));
+  const res = await api.post(ENDPOINTS.retest(id));
+  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
 }
 
 export const rerunSubmission = retestSubmission;
@@ -130,7 +193,8 @@ export async function saveFeedback(id, { mark, grade, feedback }) {
     feedback: feedback ?? "",
   };
   if ((await dataMode()) === "demo") return demo.saveFeedback(id, payload);
-  return api.patch(ENDPOINTS.feedback(id), payload);
+  const res = await api.patch(ENDPOINTS.feedback(id), payload);
+  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
 }
 
 export { resetDemoData } from "./demo.js";

@@ -1,4 +1,4 @@
-// Lecturer page (aligned with Group 6's finalized /api/submissions contract):
+// Lecturer page (aligned with Group 4 /api/questions & Group 6 /api/submissions):
 //   #/lecturer                      -> Questions & test cases split-pane
 //   #/lecturer?tab=submissions      -> Submissions & grading split-pane
 import { h } from "../../js/dom.js";
@@ -8,8 +8,8 @@ import {
   badge, button, card, confirmDialog, emptyState, errorBox, field, input, loading, select, textarea, toast,
 } from "../../js/ui.js";
 import {
-  dataMode, deleteExercise, getExercise, getSubmission, listExercises, listSubmissions,
-  resetDemoData, retestSubmission, saveExercise, saveFeedback,
+  archiveQuestion, dataMode, deleteQuestion, getQuestion, getSubmission, listQuestions, listSubmissions,
+  resetDemoData, retestSubmission, saveFeedback, saveQuestion, unarchiveQuestion,
 } from "../shared/data.js";
 import { demoBanner, formatDate, languageBadge, resultsTable, submissionStatusBadge } from "../shared/results.js";
 
@@ -43,17 +43,27 @@ const studentIdOf = (s) => s.student_id ?? s.student ?? "Student";
 const questionIdOf = (s) => s.question_id ?? s.exercise_id;
 const attemptOf = (s) => s.attempt_number ?? s.attempt ?? 1;
 
+function extractValidationErrors(data) {
+  const list = Array.isArray(data) ? data
+    : Array.isArray(data?.errors) ? data.errors
+    : Array.isArray(data?.detail) ? data.detail
+    : [];
+  return list.filter((e) => e && typeof e.message === "string");
+}
+
 // ---- Page 4: Questions & test cases split-pane -------------------------------------------------
 
 function renderQuestionsTab(body, params, state) {
   const newBtn = button("+ New question", { variant: "primary", onClick: () => openEditor(null) });
   newBtn.classList.add("full-width-btn");
+  const showArchivedIn = h("input", { type: "checkbox", id: "show-archived" });
+  const showArchivedRow = h("label.inline-check.small-note", { for: "show-archived" }, showArchivedIn, " Show archived");
   const listHost = h("div.side-list", loading("Loading questions..."));
   const editorHost = h("div.split-main", loading("Select a question..."));
 
   body.append(
     h("div.split-pane",
-      h("aside.split-side.card", h("div.card-body", newBtn, listHost)),
+      h("aside.split-side.card", h("div.card-body", newBtn, showArchivedRow, listHost)),
       editorHost));
 
   let exercises = [];
@@ -66,7 +76,7 @@ function renderQuestionsTab(body, params, state) {
     }
     listHost.replaceChildren(...exercises.map((e) => {
       const count = e.test_case_count ?? (e.test_cases || []).length;
-      const isPub = e.published !== false;
+      const archived = Boolean(e.is_archived);
       return h("button.side-item" + (e.id === selectedId ? ".active" : ""), {
         type: "button",
         onclick: () => openEditor(e.id),
@@ -75,7 +85,8 @@ function renderQuestionsTab(body, params, state) {
         h("div.row",
           languageBadge(e.language),
           h("span.muted.small-note", `${count} test${count === 1 ? "" : "s"}`),
-          badge(isPub ? "Published" : "Draft", isPub ? "ok" : "muted")));
+          e.max_mark != null ? h("span.muted.small-note", `${e.max_mark}m`) : null,
+          badge(archived ? "Archived" : "Active", archived ? "muted" : "ok")));
     }));
   }
 
@@ -89,15 +100,14 @@ function renderQuestionsTab(body, params, state) {
         id: null,
         title: "",
         language: "java",
-        difficulty: "Easy",
-        published: false,
+        max_mark: 10,
+        is_archived: false,
         description: "",
-        starter_code: "",
-        test_cases: [{ input: "", expected_output: "", hidden: false, points: 1 }],
+        test_cases: [{ stdin: "", expected_stdout: "", is_hidden: false, sort_order: 1 }],
       };
     } else {
       editorHost.replaceChildren(loading("Loading question..."));
-      const res = await getExercise(id);
+      const res = await getQuestion(id, { include_hidden: true });
       if (state.gone) return;
       if (!res.ok) {
         editorHost.replaceChildren(errorBox("Could not load question: " + res.error, () => openEditor(id)));
@@ -105,39 +115,85 @@ function renderQuestionsTab(body, params, state) {
       }
       ex = structuredClone(res.data);
       if (!ex.test_cases || !ex.test_cases.length) {
-        ex.test_cases = [{ input: "", expected_output: "", hidden: false, points: 1 }];
+        ex.test_cases = [{ stdin: "", expected_stdout: "", is_hidden: false, sort_order: 1 }];
       }
     }
 
     const titleIn = input({ value: ex.title || "", placeholder: "e.g. Sum of two numbers" });
-    // Group 6 v1: language must be one of the 10 lowercase API_SPEC §4 values (no "any")
+    // Group 4 & 6 v1: language must be one of the 10 lowercase API_SPEC §4 values (no "any")
     const langOpts = LANGUAGES.map((l) => ({ value: l.id, label: l.name }));
     const langSel = select(langOpts, ex.language || "java");
+    const maxMarkIn = input({
+      type: "number",
+      min: "1",
+      step: "1",
+      value: ex.max_mark != null ? String(ex.max_mark) : "10",
+      placeholder: "e.g. 10",
+    });
     const descIn = textarea({ value: ex.description || "", rows: 3, placeholder: "Describe the task and input/output format..." });
 
-    const rows = (ex.test_cases || []).map((t) => ({
-      input: t.input ?? "",
-      expected_output: t.expected_output ?? "",
-      hidden: !!t.hidden,
-      points: Number(t.points) || 1,
-    }));
+    const fieldErrors = {
+      title: h("div.weak.small-note", { hidden: true }),
+      language: h("div.weak.small-note", { hidden: true }),
+      max_mark: h("div.weak.small-note", { hidden: true }),
+      description: h("div.weak.small-note", { hidden: true }),
+      test_cases: h("div.weak.small-note", { hidden: true }),
+      general: h("div.weak.small-note", { hidden: true }),
+    };
+
+    function clearFieldErrors() {
+      for (const el of Object.values(fieldErrors)) {
+        el.textContent = "";
+        el.hidden = true;
+      }
+    }
+
+    function showFieldErrors(errors) {
+      clearFieldErrors();
+      const generalMsgs = [];
+      for (const err of errors) {
+        const key = String(err.field || "").split(".")[0];
+        if (key && Object.hasOwn(fieldErrors, key) && key !== "general") {
+          const el = fieldErrors[key];
+          el.textContent = el.textContent ? `${el.textContent} · ${err.message}` : err.message;
+          el.hidden = false;
+        } else {
+          generalMsgs.push(err.field ? `${err.field}: ${err.message}` : err.message);
+        }
+      }
+      if (generalMsgs.length) {
+        fieldErrors.general.textContent = generalMsgs.join(" · ");
+        fieldErrors.general.hidden = false;
+      }
+    }
+
+    const rows = (ex.test_cases || [])
+      .slice()
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+      .map((t, i) => ({
+        id: t.id ?? null,
+        stdin: t.stdin ?? t.input ?? "",
+        expected_stdout: t.expected_stdout ?? t.expected_output ?? "",
+        is_hidden: Boolean(t.is_hidden ?? t.hidden),
+        sort_order: i + 1,
+      }));
 
     const tbody = h("tbody");
 
     function drawTestRows() {
       tbody.replaceChildren(...rows.map((r, i) => {
-        const inBox = input({ value: r.input, placeholder: "stdin" });
+        const inBox = input({ value: r.stdin, placeholder: "stdin" });
         inBox.classList.add("mono-input");
-        inBox.addEventListener("input", () => { r.input = inBox.value; });
+        inBox.addEventListener("input", () => { r.stdin = inBox.value; });
 
-        const outBox = input({ value: r.expected_output, placeholder: "expected stdout" });
+        const outBox = input({ value: r.expected_stdout, placeholder: "expected stdout" });
         outBox.classList.add("mono-input");
-        outBox.addEventListener("input", () => { r.expected_output = outBox.value; });
+        outBox.addEventListener("input", () => { r.expected_stdout = outBox.value; });
 
         const visSel = select([
           { value: "yes", label: "Yes (sample)" },
-          { value: "no", label: "No" },
-        ], r.hidden ? "no" : "yes", (v) => { r.hidden = v === "no"; });
+          { value: "no", label: "No (hidden)" },
+        ], r.is_hidden ? "no" : "yes", (v) => { r.is_hidden = v === "no"; });
 
         const rmBtn = button("Remove", {
           variant: "ghost",
@@ -162,28 +218,67 @@ function renderQuestionsTab(body, params, state) {
     const addTestBtn = button("+ Add test case", {
       variant: "ghost",
       onClick: () => {
-        rows.push({ input: "", expected_output: "", hidden: true, points: 1 });
+        rows.push({ id: null, stdin: "", expected_stdout: "", is_hidden: true, sort_order: rows.length + 1 });
         drawTestRows();
       },
     });
 
-    async function persist(published) {
+    async function persist() {
+      clearFieldErrors();
+      const localErrors = [];
       const title = titleIn.value.trim();
-      if (!title) return toast("Please enter a question title", "warn");
+      if (!title) localErrors.push({ field: "title", message: "Please enter a question title." });
+      const maxMark = Number(maxMarkIn.value.trim());
+      if (!Number.isInteger(maxMark) || maxMark <= 0) {
+        localErrors.push({ field: "max_mark", message: "Max mark must be a positive whole number." });
+      }
+      if (!rows.length) {
+        localErrors.push({ field: "test_cases", message: "Add at least one test case." });
+      }
+      if (localErrors.length) {
+        showFieldErrors(localErrors);
+        return toast(localErrors[0].message, "warn");
+      }
+
       const payload = {
-        ...ex,
+        id: ex.id,
         title,
         language: langSel.value,
+        max_mark: maxMark,
         description: descIn.value.trim(),
-        published,
-        test_cases: rows.map((r, i) => ({ ...r, id: i + 1 })),
+        is_archived: Boolean(ex.is_archived),
+        test_cases: rows.map((r, i) => ({
+          ...(r.id != null ? { id: r.id } : {}),
+          stdin: r.stdin,
+          expected_stdout: r.expected_stdout,
+          is_hidden: Boolean(r.is_hidden),
+          sort_order: i + 1,
+        })),
       };
-      const saved = await saveExercise(payload);
+      const saved = await saveQuestion(payload);
       if (state.gone) return;
-      if (!saved.ok) return toast("Could not save: " + saved.error, "bad");
-      toast(published ? "Published to students" : "Saved as draft");
-      await reload(saved.data.id);
+      if (!saved.ok) {
+        const errs = extractValidationErrors(saved.data);
+        if (errs.length) showFieldErrors(errs);
+        return toast("Could not save: " + (errs[0]?.message || saved.error), "bad");
+      }
+      toast(ex.id ? "Question updated" : "Question created");
+      await reload(saved.data?.id ?? ex.id);
     }
+
+    const archiveBtn = ex.id
+      ? button(ex.is_archived ? "Unarchive question" : "Archive question", {
+          variant: "ghost",
+          onClick: async () => {
+            const action = ex.is_archived ? unarchiveQuestion : archiveQuestion;
+            const res = await action(ex.id);
+            if (state.gone) return;
+            if (!res.ok) return toast("Could not update archive status: " + res.error, "bad");
+            toast(ex.is_archived ? "Question unarchived" : "Question archived");
+            await reload(ex.id);
+          },
+        })
+      : null;
 
     const delBtn = ex.id
       ? button("Delete question", {
@@ -191,12 +286,12 @@ function renderQuestionsTab(body, params, state) {
           onClick: async () => {
             const yes = await confirmDialog({
               title: `Delete "${ex.title}"?`,
-              text: "Students won't see it any more. This can't be undone.",
+              text: "Permanent deletion is only allowed if no submissions reference this question. Use Archive instead to keep existing submissions intact.",
               confirmLabel: "Delete",
               danger: true,
             });
             if (!yes) return;
-            const d = await deleteExercise(ex.id);
+            const d = await deleteQuestion(ex.id);
             if (!d.ok) return toast("Could not delete: " + d.error, "bad");
             toast("Question deleted");
             await reload(null);
@@ -205,33 +300,38 @@ function renderQuestionsTab(body, params, state) {
       : null;
     if (delBtn) delBtn.classList.add("btn-danger-outline");
 
-    const draftBtn = button("Save as draft", { variant: "ghost", onClick: () => persist(false) });
-    const pubBtn = button("Publish to students", { variant: "primary", onClick: () => persist(true) });
+    const saveBtn = button(ex.id ? "Save changes" : "Create question", { variant: "primary", onClick: persist });
 
     editorHost.replaceChildren(
       card(
+        ex.is_archived
+          ? h("div.row", badge("Archived", "muted"), h("span.muted.small-note", "Archived questions are hidden from new student submissions."))
+          : null,
         h("div.two-cols",
-          field("Title", titleIn),
-          field("Required language", langSel)),
-        field("Description shown to students", descIn),
+          field("Title", h("div", titleIn, fieldErrors.title)),
+          field("Required language", h("div", langSel, fieldErrors.language))),
+        field("Max mark (positive integer, equal weight per test)", h("div", maxMarkIn, fieldErrors.max_mark)),
+        field("Description shown to students", h("div", descIn, fieldErrors.description)),
         h("div.section-head",
           h("h3", "Test cases"),
           addTestBtn),
+        fieldErrors.test_cases,
         h("div.table-wrap",
           h("table.tbl",
             h("thead", h("tr",
-              h("th", "#"), h("th", "Input (stdin)"), h("th", "Expected output"),
+              h("th", "#"), h("th", "Input (stdin)"), h("th", "Expected stdout"),
               h("th", "Visible to students"), h("th", ""))),
             tbody)),
+        fieldErrors.general,
         h("div.form-actions.editor-footer",
           delBtn,
+          archiveBtn,
           h("span.spacer"),
-          draftBtn,
-          pubBtn)));
+          saveBtn)));
   }
 
   async function reload(selectAfter) {
-    const res = await listExercises();
+    const res = await listQuestions({ include_archived: showArchivedIn.checked });
     if (state.gone) return;
     if (!res.ok) {
       listHost.replaceChildren(errorBox("Could not load questions: " + res.error, () => reload(selectAfter)));
@@ -249,6 +349,7 @@ function renderQuestionsTab(body, params, state) {
     openEditor(target);
   }
 
+  showArchivedIn.addEventListener("change", () => reload(selectedId));
   reload(selectedId);
 }
 
@@ -413,7 +514,7 @@ function renderSubmissionsTab(body, params, state) {
   }
 
   async function init() {
-    const exRes = await listExercises();
+    const exRes = await listQuestions({ include_archived: true });
     if (state.gone) return;
     exTitles = new Map((exRes.data || []).map((e) => [e.id, e.title]));
     const wantedEx = params.get("exercise") || "";

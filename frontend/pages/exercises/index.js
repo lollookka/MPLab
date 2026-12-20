@@ -1,6 +1,6 @@
-// Student Exercises page (aligned with Group 6's finalized /api/submissions contract):
+// Student Exercises page (aligned with Group 4 /api/questions & Group 6 /api/submissions):
 //   #/exercises                      -> Exercises split-pane (list + detail + editor + latest submission)
-//   #/exercises?id=1                 -> Exercises split-pane with exercise 1 selected
+//   #/exercises?id=1                 -> Exercises split-pane with question 1 selected
 //   #/exercises?tab=submissions      -> My submissions split-pane (history table + submission detail)
 import { h, store } from "../../js/dom.js";
 import { navigate } from "../../js/router.js";
@@ -8,7 +8,7 @@ import { LANGUAGES, languageById } from "../../js/languages.js";
 import { createCodePanel } from "../../js/code-panel.js";
 import { button, card, emptyState, errorBox, input, loading, select, toast } from "../../js/ui.js";
 import {
-  dataMode, getExercise, getSubmission, listExercises, listSubmissions, resetDemoData, submitSolution,
+  dataMode, getQuestion, getSubmission, listQuestions, listSubmissions, resetDemoData, submitSolution,
 } from "../shared/data.js";
 import { demoBanner, formatDate, languageBadge, submissionStatusBadge, testPills } from "../shared/results.js";
 
@@ -124,27 +124,37 @@ function renderExercisesTab(body, params, state) {
     }
     detailHost.replaceChildren(loading("Loading exercise..."));
 
-    const res = await getExercise(id);
+    const res = await getQuestion(id, { include_hidden: false });
     if (state.gone) return;
     if (!res.ok) {
       detailHost.replaceChildren(errorBox("Could not load exercise: " + res.error, () => selectExercise(id)));
       return;
     }
     const ex = res.data;
-    const tests = ex.test_cases || [];
-    const sample = tests.find((t) => !t.hidden) || tests[0];
+    const visibleTests = (ex.test_cases || []).filter((t) => !t.is_hidden);
+    const hiddenCount = Number(ex.hidden_test_count ?? 0);
+    const totalTests = visibleTests.length + hiddenCount;
+    const sample = visibleTests[0] || null;
     const draftKey = `draft.exercise.${ex.id}`;
     const initialLang = (prefillSub && prefillSub.language) || ex.language || "java";
     const initialCode = (prefillSub && prefillSub.source_code)
       || store.get(draftKey)
-      || ex.starter_code
       || languageById(initialLang).template;
 
-    const sampleBlock = sample
-      ? h("div.sample-grid",
-          h("div.sample-box", h("div.muted", "Sample input"), h("pre.cell-pre", sample.input || "(empty)")),
-          h("div.sample-box", h("div.muted", "Sample output"), h("pre.cell-pre", sample.expected_output || "(empty)")))
+    const sampleBlock = visibleTests.length
+      ? h("div.stack",
+          ...visibleTests.map((t, idx) => h("div.sample-grid",
+            h("div.sample-box",
+              h("div.muted", visibleTests.length > 1 ? `Sample input ${idx + 1}` : "Sample input"),
+              h("pre.cell-pre", t.stdin || "(empty)")),
+            h("div.sample-box",
+              h("div.muted", visibleTests.length > 1 ? `Sample output ${idx + 1}` : "Sample output"),
+              h("pre.cell-pre", t.expected_stdout || "(empty)")))))
       : null;
+
+    const testSummary = hiddenCount > 0
+      ? `${visibleTests.length} sample · ${hiddenCount} hidden test${hiddenCount === 1 ? "" : "s"}`
+      : `${totalTests} test case${totalTests === 1 ? "" : "s"}`;
 
     const detailCard = card(
       h("div.detail-head",
@@ -153,7 +163,8 @@ function renderExercisesTab(body, params, state) {
           h("p.task-text", ex.description || "")),
         h("div.row.detail-pills",
           h("span.pill.lang-pill", `Required: ${languageById(initialLang).name}`),
-          h("span.pill", `${tests.length} test case${tests.length === 1 ? "" : "s"}`))),
+          ex.max_mark != null ? h("span.pill", `Max mark: ${ex.max_mark}`) : null,
+          h("span.pill", testSummary))),
       sampleBlock);
 
     const editorWrap = h("div");
@@ -171,7 +182,7 @@ function renderExercisesTab(body, params, state) {
       : null;
 
     const helperNote = h("p.muted.small-note",
-      `Run only tries the code. Submit saves your solution and runs all ${tests.length} test case${tests.length === 1 ? "" : "s"}.`);
+      `Run only tries the code. Submit saves your solution and runs all ${totalTests} test case${totalTests === 1 ? "" : "s"}.`);
 
     detailHost.replaceChildren(detailCard, h("div.stack", langPicker, editorWrap, helperNote, progressLine, latestHost));
 
@@ -184,7 +195,7 @@ function renderExercisesTab(body, params, state) {
         const sid = studentId() || "Student";
         if (!studentId()) store.set("studentName", sid);
         store.set(draftKey, code);
-        progressLine.textContent = `Running test cases (0/${tests.length})...`;
+        progressLine.textContent = `Running test cases (0/${totalTests})...`;
         const subRes = await submitSolution(
           { exercise: ex, student_id: sid, language: langId, source_code: code },
           (done, total) => { progressLine.textContent = `Running test cases (${done}/${total})...`; });
@@ -200,7 +211,7 @@ function renderExercisesTab(body, params, state) {
         toast("Solution submitted");
       },
     });
-    if (sample && sample.input) state.panel.setStdin(sample.input);
+    if (sample && sample.stdin) state.panel.setStdin(sample.stdin);
 
     const currentSub = latestByEx.get(ex.id);
     if (currentSub) {
@@ -234,7 +245,7 @@ function renderExercisesTab(body, params, state) {
   async function load() {
     const sid = studentId();
     const [exRes, subRes] = await Promise.all([
-      listExercises(),
+      listQuestions({ include_archived: false }),
       listSubmissions(sid ? { student_id: sid, latest_only: true } : { latest_only: true }),
     ]);
     if (state.gone) return;
@@ -242,7 +253,7 @@ function renderExercisesTab(body, params, state) {
       listHost.replaceChildren(errorBox("Could not load exercises: " + exRes.error, load));
       return;
     }
-    exercises = (exRes.data || []).filter((e) => e.published !== false);
+    exercises = (exRes.data || []).filter((e) => !e.is_archived);
     latestByEx = new Map();
     for (const s of (subRes.data || [])) {
       const qid = questionIdOf(s);
@@ -395,7 +406,7 @@ function renderSubmissionsTab(body, state) {
   }
 
   async function init() {
-    const exRes = await listExercises();
+    const exRes = await listQuestions({ include_archived: true });
     if (state.gone) return;
     exTitles = new Map((exRes.data || []).map((e) => [e.id, e.title]));
     exFilter.replaceChildren(
