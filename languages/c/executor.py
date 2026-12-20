@@ -5,7 +5,7 @@ JSON request from standard input, checks it, asks runner.py to compile and run
 the C code, and prints one JSON response in the API_SPEC Section 2 format.
 
 Owner of this file: Malak (request check and response).
-Owner of runner.py: Mohammed (compile and run).
+Owner of runner.py: Malak (compile and run).
 """
 
 import json
