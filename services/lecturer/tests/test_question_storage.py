@@ -1,8 +1,8 @@
 """Tests for Lecturer Question Management.
 
-Phase 1: storage layer (question_storage.py), covering the storage-related
-cases in README Section 10. Validation tests (Section 10.1 "invalid data",
-"unsupported language", ...) are added with question_validation.py in Phase 2.
+Storage layer (question_storage.py), covering the storage-related
+cases in README Section 10. Validation tests (invalid data, unsupported
+language, ...) are in test_question_validation.py.
 
 Run from the repository root:  python -m pytest services/lecturer/tests
 """

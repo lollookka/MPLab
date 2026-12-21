@@ -29,7 +29,7 @@ The lecturer service integrates with:
 
 **Current Status:** The SQLite storage layer implements question and test-case CRUD operations, archive/unarchive behavior, archived-question retrieval and list filtering, and an idempotent migration that adds `is_archived` without replacing existing question or test-case records. Hidden test cases are excluded by default from question-with-cases and test-case-list retrieval; authorised grading callers must explicitly request them. `get_test_case()` remains a full internal-record accessor.
 
-Validation, service/query layers and full platform integration remain outstanding. The lecturer endpoint payloads and response shapes are still proposed, and permanent deletion must not be exposed through a service until Group 6 confirms its policy.
+Question and test-case validation (`question_validation.py`) is implemented and tested. Service/query layers and full platform integration remain outstanding. The lecturer endpoint payloads and response shapes are still proposed, and permanent deletion must not be exposed through a service until Group 6 confirms its policy.
 
 ## 2. Group Members and Responsibilities
 
@@ -171,7 +171,7 @@ services/lecturer/
 | `tests/test_question_storage.py` | Automated tests for SQLite storage operations | Liang |
 | `tests/test_lecturer_questions.py` | Broader lecturer-service tests and integration testing | Liang, with coordination by Shaif |
 
-**Implementation Progress:** The storage implementation includes question and test-case CRUD, archive/unarchive operations, archived-question retrieval and list filtering, and migration from databases without `is_archived`. The interface documentation, isolated database fixture and storage tests are present. The validation, service and query modules remain unimplemented; there is no student-facing filtering layer yet.
+**Implementation Progress:** The storage implementation includes question and test-case CRUD, archive/unarchive operations, archived-question retrieval and list filtering, and migration from databases without `is_archived`. The interface documentation, isolated database fixture and storage tests are present. The validation module and its tests are implemented. The service and query modules remain unimplemented; there is no student-facing filtering layer yet.
 
 ## 6. System Architecture and Workflow
 
@@ -756,7 +756,15 @@ Result:
 - Execution time: 2.69 seconds.
 - Environment: Python 3.14.3.
 
-The suite covers storage CRUD, hidden-test retrieval, archiving, and migration. These are storage tests, not evidence that the full lecturer service or its integrations are complete. Validation, service/query behavior, student-safe response filtering and cross-group integration still require implementation and tests.
+**Lecturer Validation Test Evidence:** After `question_validation.py` was added, the same command gave:
+
+- 254 tests collected (94 storage + 160 validation).
+- 254 tests passed.
+- 0 failures.
+- 0 errors.
+- Environment: Python 3.13.
+
+The suite covers storage CRUD, hidden-test retrieval, archiving, migration, and input validation. These are not evidence that the full lecturer service or its integrations are complete. Service/query behavior, student-safe response filtering and cross-group integration still require implementation and tests.
 
 ## 11. GitHub Development and Integration
 
@@ -795,7 +803,7 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 
 ## 12. Development Status
 
-**Current Phase:** Phase 1 — SQLite Storage (Implemented and tested); service-layer work remains
+**Current Phase:** Phase 2 — SQLite storage and validation implemented and tested; service and query layers remain
 
 | Component | Status |
 |---|---|
@@ -811,7 +819,7 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 | Storage interface documentation (`INTERFACE.md`) | Updated with defaults and hidden-output security guidance |
 | Storage test fixture (`conftest.py`) | Implemented |
 | Lecturer storage tests | 94 passed locally on Python 3.14.3 |
-| Question validation (`question_validation.py`) | Not implemented; validation contract and error interface need definition |
+| Question validation (`question_validation.py`) | Implemented to the Group 5 agreement: `ValidationError`, `validate_question`, `validate_question_update`, `validate_test_case`; collects all errors; 160 tests in `tests/test_question_validation.py` |
 | Question service (`question_service.py`) | Not implemented; routes, service signatures and error mapping need definition |
 | Question queries (`question_queries.py`) | Not implemented; student and grading response contracts need confirmation |
 | Student-facing filtering of hidden expected outputs | Not implemented; no query/response layer exists yet |
@@ -832,7 +840,7 @@ This status does not imply that the complete Lecturer Question Management servic
 
 The following contract-first proposal captures the intended responsibilities without defining undocumented function signatures or endpoint responses:
 
-- **`question_validation.py`:** require title and description to be non-empty strings (confirm whitespace and length policy); require `language` to be one of the ten exact lowercase values in `API_SPEC.md` Section 4 (`c`, `cpp`, `java`, `python`, `javascript`, `go`, `ruby`, `php`, `haskell`, `prolog`); validate required test-case fields and their types (`stdin`/`expected_stdout` strings, `is_hidden` boolean, and `sort_order` positive integer). Reject booleans for `sort_order` explicitly (`bool` is a subclass of `int` in Python). Agree validator function signatures and validation-error format before implementing the module.
+- **`question_validation.py`** (done; see `INTERFACE.md`): require title and description to be non-empty strings (confirm whitespace and length policy); require `language` to be one of the ten exact lowercase values in `API_SPEC.md` Section 4 (`c`, `cpp`, `java`, `python`, `javascript`, `go`, `ruby`, `php`, `haskell`, `prolog`); validate required test-case fields and their types (`stdin`/`expected_stdout` strings, `is_hidden` boolean, and `sort_order` positive integer). Reject booleans for `sort_order` explicitly (`bool` is a subclass of `int` in Python). Agree validator function signatures and validation-error format before implementing the module.
 - **`question_service.py`:** coordinate validation with storage for creation, editing, archiving and unarchiving; preserve existing test cases unless an agreed update contract says otherwise; map storage exceptions through an agreed service error contract. Do not expose permanent deletion until Group 6 confirms the reference/retention policy.
 - **`question_queries.py`:** list active questions by default; retrieve questions by ID including archived questions needed for historical submissions; provide hidden test cases to Group 5 only through an authorised grading path that explicitly passes `include_hidden=True`; build student-facing response data that never includes hidden expected outputs. Do not return raw storage records or `get_test_case()` results directly to students.
 

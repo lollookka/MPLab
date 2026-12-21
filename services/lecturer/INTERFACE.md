@@ -2,7 +2,7 @@
 
 **Owner:** Liang Bohao  
 **Used by:** `question_service.py` (Keertti), `question_queries.py` (Sanchay)  
-**Status:** Phase 1 (storage). Validation (`question_validation.py`) is Phase 2.
+**Status:** Storage and validation implemented. Validation interface: see [`question_validation.py`](#question_validationpy) at the end of this file.
 
 This module saves and loads questions and test cases in SQLite (schema: README Section 7). It **does not validate input**. Run validation first. Storage passes values such as `language="Python3"` or `sort_order=-1` straight to the database. It rejects only what the database rejects: `None` in a required field, or a test case for a question that doesn't exist.
 
@@ -49,7 +49,7 @@ storage = QuestionStorage(":memory:")    # in-memory, for tests
 - `False`: The question is active and available for new submissions.
 - `True`: The question is archived and unavailable for new submissions.
 
-`max_mark` (agreed with Group 5) is the question's maximum mark, a positive integer, returned in the grading response. Storage stores it as given and does not validate it; validation will require it later.
+`max_mark` (agreed with Group 5) is the question's maximum mark, a positive integer, returned in the grading response. Storage stores it as given and does not validate it; `validate_question` requires it.
 
 **Test-case dict**
 
@@ -120,3 +120,49 @@ Catch `NotFoundError` **before** `StorageError`.
 - **New submissions:** The submission service must reject new submissions for archived questions. This check must be coordinated with Group 6 because the submission service is responsible for accepting submissions.
 - **Permanent deletion:** Permanent deletion is separate from archiving. A question must not be permanently deleted while submissions still reference it. The submission service must confirm that no submissions reference the question before permanent deletion is allowed. The exact permanent-deletion and retention policy must be agreed with Group 6 before implementation.
 - **Replacing all test cases of a question on `PUT`:** This is not a single storage call yet. Tell Liang if you need an atomic `replace_test_cases(question_id, test_cases)`.
+
+---
+
+## `question_validation.py`
+
+**Owner:** Liang Bohao. Call it **before** storage; storage does not validate.
+
+```python
+from services.lecturer.question_validation import (
+    ValidationError, validate_question, validate_question_update, validate_test_case,
+    SUPPORTED_LANGUAGES,
+)
+```
+
+| Function | Use for | Checks |
+|---|---|---|
+| `validate_question(data)` | Create | Every field required: `title`, `description`, `language`, `max_mark`, `test_cases` (at least one, each checked like `validate_test_case`) |
+| `validate_question_update(data)` | Update | Only the fields sent. At least one of `title`, `description`, `language`, `max_mark`, `test_cases` must be sent. A field sent as `None` is an error: leave it out to keep the current value |
+| `validate_test_case(data)` | One test case | `stdin`, `expected_stdout`, `is_hidden`, `sort_order`, all required |
+
+Each returns `data` unchanged when valid, so `data = validate_question(data)` works. Unknown fields are ignored (not checked, not removed); pass only known fields on to storage.
+
+**Rules (agreed with Group 5)**
+
+| Field | Rule |
+|---|---|
+| `title`, `description` | Non-empty string; whitespace-only counts as empty |
+| `language` | Exactly one of `c`, `cpp`, `java`, `python`, `javascript`, `go`, `ruby`, `php`, `haskell`, `prolog` (lowercase, no spaces) |
+| `max_mark` | Positive integer. `True`, `10.0`, `"10"`, `0`, negatives are rejected |
+| `test_cases` | List with at least one test case |
+| `stdin`, `expected_stdout` | String; `""` is allowed |
+| `is_hidden` | `True` or `False` only (not `0`/`1`/`"true"`) |
+| `sort_order` | Positive integer; `True` is rejected |
+
+**Errors:** `ValidationError` (a `ValueError`) is raised with **all** problems, not just the first. `exc.errors` is a list of `{"field", "message"}` dicts. Fields inside a question's test cases are named `test_cases[<index>].<field>`; if `data` is not a dict (or an update has no known field) the field is `"data"`. Suggested HTTP status: **400**.
+
+```python
+try:
+    validate_question(data)
+except ValidationError as exc:
+    exc.errors
+    # [{"field": "language", "message": "must be one of: c, cpp, java, ..."},
+    #  {"field": "test_cases[1].is_hidden", "message": "must be a boolean"}]
+```
+
+Messages: `is required`, `must be a string`, `must not be empty`, `must be one of: ...`, `must be a positive integer`, `must be a boolean`, `must be a list`, `must contain at least one test case`, `must be an object`, `must contain at least one of: ...`.
