@@ -9,10 +9,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from services.assessment.validation import validate_max_mark
-
 DEFAULT_LECTURER_URL = "http://127.0.0.1:8002"
-DEFAULT_MAX_MARK = "10"
 DEFAULT_GRADING_TIMEOUT_SECONDS = 15.0
 
 __all__ = [
@@ -54,16 +51,6 @@ def _get_grading_timeout() -> float:
     return timeout
 
 
-def _get_default_max_mark() -> int:
-    configured = os.environ.get("MPLAB_DEFAULT_MAX_MARK", DEFAULT_MAX_MARK)
-    if not isinstance(configured, str) or not configured.isdigit():
-        raise ValueError("MPLAB_DEFAULT_MAX_MARK must be a positive integer")
-    try:
-        return validate_max_mark(int(configured))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("MPLAB_DEFAULT_MAX_MARK must be a positive integer") from exc
-
-
 def _normalize_grading(
     raw: dict[str, Any],
     *,
@@ -82,15 +69,10 @@ def _normalize_grading(
             for case in test_cases
         ]
 
-    if "max_mark" not in raw or raw["max_mark"] is None:
-        max_mark = _get_default_max_mark()
-    else:
-        max_mark = raw["max_mark"]
-
     return {
         "question_id": question_id,
         "language": raw.get("language"),
-        "max_mark": max_mark,
+        "max_mark": raw.get("max_mark"),
         "test_cases": test_cases,
     }
 

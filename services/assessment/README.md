@@ -70,7 +70,7 @@ Failed hidden cases use a generic message only (`sanitize_results_for_student`).
 ## Platform wiring (Phase B)
 
 - `execute_client.py` sends test cases to Group 2's `POST /api/execute`.
-- `grading_client.py` fetches complete grading data from Group 4 through HTTP or local storage.
+- `grading_client.py` fetches complete grading data from Group 4 through HTTP or local storage. `max_mark` is required on gradable questions and is passed through unchanged; Phase A `assess_submission` rejects missing or invalid values.
 - `service.py` exposes `assess_question(question_id, source_code)` and keeps assessor Phase A logic independent of HTTP and storage.
 
 G4's final HTTP route and port are pending. `MPLAB_GRADING_MODE=storage` is usable now:
@@ -85,7 +85,6 @@ G4's final HTTP route and port are pending. `MPLAB_GRADING_MODE=storage` is usab
 | `MPLAB_LECTURER_URL` | `http://127.0.0.1:8002` | G4 grading HTTP base URL; final URL/port is pending |
 | `MPLAB_GRADING_MODE` | `http` | `http` for G4 endpoint or `storage` for local `QuestionStorage` |
 | `MPLAB_LECTURER_DB` | Lecturer storage default | SQLite file or `:memory:` used by `QuestionStorage` |
-| `MPLAB_DEFAULT_MAX_MARK` | `10` | Positive integer fallback only when G4 omits `max_mark` or returns `null` |
 | `MPLAB_RUN_INTEGRATION` | unset | Set to `1` to enable the live controller integration test |
 
 ## Controller 503 policy
