@@ -1,7 +1,7 @@
 // Playground view: language picker, code editor, stdin, run, output/errors/details.
 import { LANGUAGES, languageById, fileNameFor } from "../languages.js";
 import { createEditor } from "../editor.js";
-import { parseDiagnostics } from "../diagnostics.js";
+import { parseDiagnostics, describeExecution } from "../diagnostics.js";
 import { execute, getLanguages, getExamples } from "../api.js";
 import { config } from "../config.js";
 import { h, store } from "../dom.js";
@@ -24,6 +24,8 @@ export function renderPlayground(container, params) {
   let examples = [];
   let running = false;
   let lastResult = null;
+  let lastSummary = null;
+  let lastDiags = [];
   let activeTab = "output";
   let saveTimer = null;
 
@@ -171,9 +173,10 @@ export function renderPlayground(container, params) {
     const ticker = setInterval(() => {
       resultMeta.textContent = ((performance.now() - t0) / 1000).toFixed(1) + " s";
     }, 100);
+    const runLang = lang.id;
     try {
-      const result = await execute({ language: lang.id, source_code: source, stdin: stdinArea.value });
-      showResult(result);
+      const result = await execute({ language: runLang, source_code: source, stdin: stdinArea.value });
+      showResult(result, runLang);
     } finally {
       clearInterval(ticker);
       running = false;
@@ -183,12 +186,20 @@ export function renderPlayground(container, params) {
     }
   }
 
-  function showResult(r) {
+  function cleanStderr(r) {
+    return typeof r.stderr === "string" && r.stderr.trim() ? r.stderr : "";
+  }
+
+  function showResult(r, language = lang.id) {
     lastResult = r;
-    const [label, tone] = STATUS_LABELS[r.status] || [r.status, "muted"];
+    const summary = describeExecution(r, language);
+    lastSummary = summary;
+    const [label, tone] = Object.hasOwn(STATUS_LABELS, r.status)
+      ? STATUS_LABELS[r.status]
+      : [summary?.title || r.status, "muted"];
     badge.className = "badge " + tone;
     badge.textContent = label;
-    resultMsg.textContent = r.message || "";
+    resultMsg.textContent = r.message || summary?.message || "";
     const meta = [];
     if (r.exit_code != null) meta.push("exit " + r.exit_code);
     if (r.execution_time_ms != null) meta.push("run " + r.execution_time_ms + " ms");
@@ -196,12 +207,22 @@ export function renderPlayground(container, params) {
     if (r.round_trip_ms != null) meta.push("total " + r.round_trip_ms + " ms");
     resultMeta.textContent = meta.join(" · ");
 
-    const diags = parseDiagnostics(r.stderr || "");
-    editor.markLines(diags.filter((d) => d.kind !== "trace" || r.status === "runtime_error"));
-    tabs.errors.textContent = "Errors" + (r.stderr ? ` (${Math.max(diags.length, 1)})` : "");
-    tabs.errors.classList.toggle("has-errors", !!r.stderr && r.status !== "success");
+    const stderrText = cleanStderr(r);
+    const diags = parseDiagnostics(stderrText);
+    if (!diags.length && summary?.line > 0) {
+      diags.push({ line: summary.line, column: null, text: summary.message, kind: "error" });
+    }
+    lastDiags = diags;
+    if (language === lang.id) {
+      editor.markLines(diags.filter((d) => d.kind !== "trace" || r.status === "runtime_error"));
+    } else {
+      editor.clearMarks();
+    }
+    const hasDiag = Boolean(stderrText || summary);
+    tabs.errors.textContent = "Errors" + (hasDiag ? ` (${Math.max(diags.length, 1)})` : "");
+    tabs.errors.classList.toggle("has-errors", hasDiag && r.status !== "success");
 
-    const preferErrors = r.status !== "success" && (r.stderr || !r.stdout);
+    const preferErrors = r.status !== "success" && (stderrText || !r.stdout);
     selectTab(preferErrors ? "errors" : "output");
   }
 
@@ -225,15 +246,15 @@ export function renderPlayground(container, params) {
       if (r.truncated) outPre.append(h("span.placeholder", "\n… output truncated by the server limit"));
     } else if (name === "errors") {
       outPre.classList.add("stderr");
-      const diags = parseDiagnostics(r.stderr || "");
-      if (diags.length) {
+      if (lastDiags.length) {
         diagList.hidden = false;
-        for (const d of diags.slice(0, 20)) {
+        for (const d of lastDiags.slice(0, 20)) {
           diagList.append(h("li", h("button.diag", { type: "button", onclick: () => editor.goTo(d.line, d.column) },
             h("span.diag-line", "Line " + d.line), h("span.diag-text", d.text))));
         }
       }
-      outPre.textContent = r.stderr || (r.status === "success" ? "" : r.message || "");
+      const stderrText = cleanStderr(r);
+      outPre.textContent = stderrText || (r.status === "success" ? "" : r.message || lastSummary?.message || "");
       if (!outPre.textContent) outPre.append(h("span.placeholder", "(no errors)"));
     } else {
       const { round_trip_ms, http_status, ...apiFields } = r;

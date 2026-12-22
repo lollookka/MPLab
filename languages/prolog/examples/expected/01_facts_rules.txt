@@ -1,0 +1,5 @@
+ali is the father of omar
+sara is the mother of adam
+grandchildren of ali: [layla,yusuf,adam]
+siblings of layla: [yusuf]
+adam has no children
