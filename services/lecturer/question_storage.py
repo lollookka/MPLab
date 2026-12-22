@@ -410,11 +410,24 @@ class QuestionStorage:
         description: Optional[str] = None,
         language: Optional[str] = None,
         max_mark: Optional[int] = None,
+        test_cases: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         """Update the given fields of a question; ``None`` means "leave unchanged".
 
-        The question ID never changes and its test cases are NOT touched.
-        ``updated_at`` is refreshed on every call.
+        The question ID never changes. ``updated_at`` is refreshed on every call.
+
+        ``test_cases`` is optional and keyword-only, like the other fields:
+        - omitted or ``None``: the question's existing test cases are left
+          unchanged;
+        - a list of test-case dicts (same keys as in ``create_question``:
+          stdin, expected_stdout, is_hidden, sort_order): all existing test
+          cases of the question are replaced by this list. The replacement
+          runs in the same transaction as the detail update, so if any part
+          fails, both the question details and the old test cases stay
+          unchanged. The new test cases get new IDs.
+
+        Storage does not validate ``test_cases`` (e.g. it does not require at
+        least one test case); validate before calling.
 
         Returns the updated question dict (without test cases).
         Raises QuestionNotFoundError if the ID does not exist.
@@ -438,6 +451,12 @@ class QuestionStorage:
             )
             if cur.rowcount == 0:
                 raise QuestionNotFoundError(question_id)
+            if test_cases is not None:
+                conn.execute(
+                    "DELETE FROM Test_Cases WHERE question_id = ?", (question_id,)
+                )
+                for tc in test_cases:
+                    self._insert_test_case(conn, question_id, tc)
             return self._fetch_question(conn, question_id)
 
     def archive_question(self, question_id: int) -> dict[str, Any]:

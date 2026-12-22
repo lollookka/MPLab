@@ -204,6 +204,77 @@ class TestQuestions:
         storage.update_question(q["id"], title="Renamed", language="java")
         assert storage.list_test_cases(q["id"], include_hidden=True) == before
 
+    def test_update_with_test_cases_none_keeps_existing(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        before = storage.list_test_cases(q["id"], include_hidden=True)
+        storage.update_question(q["id"], title="Renamed", test_cases=None)
+        assert storage.list_test_cases(q["id"], include_hidden=True) == before
+
+    def test_update_with_test_cases_replaces_them_and_details(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        other = make_question(storage, title="Other", test_cases=[tc(1)])
+        other_before = storage.list_test_cases(other["id"], include_hidden=True)
+
+        updated = storage.update_question(
+            q["id"],
+            title="New title",
+            max_mark=20,
+            test_cases=[
+                tc(1, stdin="3 4\n", expected_stdout="7\n"),
+                tc(2, stdin="5 5\n", expected_stdout="10\n", is_hidden=True),
+                tc(3, stdin="0 0\n", expected_stdout="0\n"),
+            ],
+        )
+        assert updated["id"] == q["id"]
+        assert updated["title"] == "New title"
+        assert updated["max_mark"] == 20
+        assert "test_cases" not in updated
+
+        stored = storage.get_question(q["id"])
+        assert stored["title"] == "New title"
+        assert stored["max_mark"] == 20
+        cases = storage.list_test_cases(q["id"], include_hidden=True)
+        assert [(c["stdin"], c["expected_stdout"], c["is_hidden"], c["sort_order"]) for c in cases] == [
+            ("3 4\n", "7\n", False, 1),
+            ("5 5\n", "10\n", True, 2),
+            ("0 0\n", "0\n", False, 3),
+        ]
+        assert all(c["question_id"] == q["id"] for c in cases)
+        # Other questions' test cases are untouched.
+        assert storage.list_test_cases(other["id"], include_hidden=True) == other_before
+
+    def test_update_with_test_cases_only_keeps_details(self, storage):
+        q = make_question(storage, test_cases=[tc(1)])
+        updated = storage.update_question(q["id"], test_cases=[tc(1, stdin="9 9\n")])
+        assert updated["title"] == q["title"]
+        assert updated["description"] == q["description"]
+        assert updated["language"] == q["language"]
+        cases = storage.list_test_cases(q["id"], include_hidden=True)
+        assert [c["stdin"] for c in cases] == ["9 9\n"]
+
+    def test_failed_test_case_replacement_rolls_back_details_and_cases(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2, is_hidden=True)])
+        question_before = storage.get_question(q["id"])
+        cases_before = storage.list_test_cases(q["id"], include_hidden=True)
+        # expected_stdout=None violates NOT NULL, after the first new case
+        # has already been inserted.
+        bad = {"stdin": "", "expected_stdout": None, "is_hidden": False, "sort_order": 2}
+        with pytest.raises(StorageError):
+            storage.update_question(
+                q["id"],
+                title="Should not stick",
+                language="java",
+                test_cases=[tc(1, stdin="new\n"), bad],
+            )
+        assert storage.get_question(q["id"]) == question_before
+        assert storage.list_test_cases(q["id"], include_hidden=True) == cases_before
+
+    def test_update_unknown_question_with_test_cases_raises(self, storage):
+        with pytest.raises(QuestionNotFoundError):
+            storage.update_question(UNKNOWN_ID, title="x", test_cases=[tc(1)])
+        with storage._transaction() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM Test_Cases").fetchone()[0] == 0
+
     def test_delete_question(self, storage):
         q = make_question(storage)
         storage.delete_question(q["id"])
