@@ -5,7 +5,7 @@ const env = window.MPLAB_ENV || {};
 export const config = {
   apiBase: (params.get("api") || env.apiBase || window.MPLAB_API_BASE || "/api").replace(/\/$/, ""),
   buildTag: env.buildTag || "dev build",
-  requestTimeoutMs: env.requestTimeoutMs || 30000,
+  requestTimeoutMs: env.requestTimeoutMs || 70000,
   healthPollMs: 15000,
   maxSourceBytes: 64 * 1024,
 };
