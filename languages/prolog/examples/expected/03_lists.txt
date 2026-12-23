@@ -1,0 +1,8 @@
+list: [3,1,4,1,5]
+length: 5
+sum: 14
+append: [a,b,c,d]
+reverse: [5,1,4,1,3]
+4 is a member
+sorted: [1,1,3,4,5]
+splits of [1,2]: [[]-[1,2],[1]-[2],[1,2]-[]]
