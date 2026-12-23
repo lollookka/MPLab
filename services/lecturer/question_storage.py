@@ -9,15 +9,26 @@ and the foreign key from ``Test_Cases.question_id`` to ``Questions.id``) plus
 
 Schema (README Section 7)
 -------------------------
-Questions(id, title, description, language, is_archived, created_at,
-          updated_at)
+Questions(id, title, description, language, max_mark, is_archived,
+          created_at, updated_at)
 Test_Cases(id, question_id -> Questions.id, stdin, expected_stdout,
            is_hidden, sort_order)
+
+Both ``id`` columns are AUTOINCREMENT, so the ID of a deleted question or
+test case is never given out again (e.g. after ``update_question`` replaces
+all test cases, the new ones get new IDs). This applies to databases created
+with this schema; SQLite cannot add AUTOINCREMENT to an existing table, so an
+older database file keeps reusing test-case IDs until it is recreated.
 
 Databases created before ``is_archived`` existed are migrated automatically
 when a QuestionStorage is created (see ``_migrate``): the column is added,
 every existing question becomes active (``is_archived = False``), and
-question IDs and test cases are left untouched.
+question IDs and test cases are left untouched. The same applies to
+``max_mark`` (agreed with Group 5): databases without it get a nullable
+column, and existing questions get ``max_mark = None``.
+
+``max_mark`` is stored as given; requiring a positive integer is the
+validation layer's job.
 
 Archiving (README Section 3.3, archive-first policy agreed with Group 6)
 -------------------------------------------------------------------------
@@ -32,8 +43,9 @@ Database location
 ``QuestionStorage(db_path)`` uses, in order of priority:
 
 1. the ``db_path`` argument,
-2. the ``MPLAB_LECTURER_DB`` environment variable,
-3. ``services/lecturer/lecturer_questions.db`` (DEFAULT_DB_PATH).
+2. the ``MPLAB_DB`` environment variable (the shared MPLab database file),
+3. the ``MPLAB_LECTURER_DB`` environment variable (legacy name),
+4. ``services/lecturer/lecturer_questions.db`` (DEFAULT_DB_PATH).
 
 ``":memory:"`` is supported (one in-memory database per QuestionStorage
 instance), which is convenient for tests.
@@ -72,6 +84,7 @@ from typing import Any, Iterator, Optional
 
 __all__ = [
     "DB_PATH_ENV_VAR",
+    "LEGACY_DB_PATH_ENV_VAR",
     "DEFAULT_DB_PATH",
     "StorageError",
     "NotFoundError",
@@ -80,7 +93,8 @@ __all__ = [
     "QuestionStorage",
 ]
 
-DB_PATH_ENV_VAR = "MPLAB_LECTURER_DB"
+DB_PATH_ENV_VAR = "MPLAB_DB"
+LEGACY_DB_PATH_ENV_VAR = "MPLAB_LECTURER_DB"
 DEFAULT_DB_PATH = str(Path(__file__).resolve().parent / "lecturer_questions.db")
 
 # ---------------------------------------------------------------------------
@@ -99,13 +113,14 @@ CREATE TABLE IF NOT EXISTS Questions (
     title       TEXT NOT NULL,
     description TEXT NOT NULL,
     language    TEXT NOT NULL,
+    max_mark    INTEGER,
     is_archived BOOLEAN NOT NULL DEFAULT 0,
     created_at  TIMESTAMP,
     updated_at  TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS Test_Cases (
-    id              INTEGER PRIMARY KEY,
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
     question_id     INTEGER NOT NULL
                     REFERENCES Questions(id) ON DELETE {_TEST_CASES_FK_ON_DELETE},
     stdin           TEXT NOT NULL,
@@ -123,9 +138,12 @@ CREATE INDEX IF NOT EXISTS idx_test_cases_question_order
 _ADD_IS_ARCHIVED = (
     "ALTER TABLE Questions ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT 0"
 )
+# Migration for databases created before max_mark was added. Existing rows
+# get NULL. Keep in sync with the CREATE TABLE above.
+_ADD_MAX_MARK = "ALTER TABLE Questions ADD COLUMN max_mark INTEGER"
 
 _QUESTION_COLUMNS = (
-    "id, title, description, language, is_archived, created_at, updated_at"
+    "id, title, description, language, max_mark, is_archived, created_at, updated_at"
 )
 _TEST_CASE_COLUMNS = "id, question_id, stdin, expected_stdout, is_hidden, sort_order"
 
@@ -200,7 +218,12 @@ class QuestionStorage:
     """
 
     def __init__(self, db_path: Optional[str] = None):
-        self.db_path = str(db_path or os.environ.get(DB_PATH_ENV_VAR) or DEFAULT_DB_PATH)
+        self.db_path = str(
+            db_path
+            or os.environ.get(DB_PATH_ENV_VAR)
+            or os.environ.get(LEGACY_DB_PATH_ENV_VAR)
+            or DEFAULT_DB_PATH
+        )
         # ":memory:" databases vanish when their connection closes, so keep one.
         self._memory_conn: Optional[sqlite3.Connection] = None
         self.init_db()
@@ -218,8 +241,11 @@ class QuestionStorage:
         """Yield a connection inside a transaction.
 
         Commits on success, rolls back on any exception, and converts
-        sqlite3 errors into StorageError. Our own StorageError subclasses
-        (e.g. QuestionNotFoundError) pass through unchanged.
+        sqlite3 errors into StorageError. So are OverflowError (an integer
+        too large for SQLite, e.g. ``max_mark=2**63``) and UnicodeEncodeError
+        (text SQLite cannot store, e.g. a lone surrogate such as "\\ud800").
+        Our own StorageError subclasses (e.g. QuestionNotFoundError) pass
+        through unchanged.
         """
         conn = None
         try:
@@ -231,7 +257,7 @@ class QuestionStorage:
                 conn = self._open()
             with conn:  # commit / rollback
                 yield conn
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OverflowError, UnicodeEncodeError) as exc:
             raise StorageError(f"Database error: {exc}") from exc
         finally:
             if conn is not None and conn is not self._memory_conn:
@@ -256,17 +282,20 @@ class QuestionStorage:
     def _migrate(conn: sqlite3.Connection) -> None:
         """Bring an older database up to the current schema.
 
-        Adds ``Questions.is_archived`` (default 0 = active) if it is missing.
-        ALTER TABLE ... ADD COLUMN keeps every existing row, ID and the
-        AUTOINCREMENT counter, and does not touch Test_Cases.
+        Adds ``Questions.is_archived`` (default 0 = active) and
+        ``Questions.max_mark`` (NULL) if they are missing. ALTER TABLE ...
+        ADD COLUMN keeps every existing row, ID and the AUTOINCREMENT
+        counter, and does not touch Test_Cases.
 
         BEGIN IMMEDIATE takes the write lock before checking, so two
-        processes starting at once cannot both try to add the column.
+        processes starting at once cannot both try to add a column.
         """
         conn.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(Questions)")}
         if "is_archived" not in columns:
             conn.execute(_ADD_IS_ARCHIVED)
+        if "max_mark" not in columns:
+            conn.execute(_ADD_MAX_MARK)
 
     # -- internal lookups ---------------------------------------------------
     @staticmethod
@@ -322,21 +351,24 @@ class QuestionStorage:
         description: str,
         language: str,
         test_cases: Optional[list[dict[str, Any]]] = None,
+        max_mark: Optional[int] = None,
     ) -> dict[str, Any]:
         """Insert a question (and optionally its test cases) atomically.
 
         ``test_cases`` items are dicts with keys stdin, expected_stdout,
         is_hidden, sort_order. If any insert fails, nothing is stored.
 
-        New questions are active (``is_archived`` False).
+        New questions are active (``is_archived`` False). ``max_mark`` is
+        stored as given (None if omitted).
         Returns the stored question dict including ``test_cases`` (ordered).
         """
         now = _now()
         with self._transaction() as conn:
             cur = conn.execute(
-                "INSERT INTO Questions (title, description, language, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (title, description, language, now, now),
+                "INSERT INTO Questions "
+                "(title, description, language, max_mark, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (title, description, language, max_mark, now, now),
             )
             question_id = cur.lastrowid
             for tc in test_cases or []:
@@ -386,18 +418,37 @@ class QuestionStorage:
         title: Optional[str] = None,
         description: Optional[str] = None,
         language: Optional[str] = None,
+        max_mark: Optional[int] = None,
+        test_cases: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         """Update the given fields of a question; ``None`` means "leave unchanged".
 
-        The question ID never changes and its test cases are NOT touched.
-        ``updated_at`` is refreshed on every call.
+        The question ID never changes. ``updated_at`` is refreshed on every call.
+
+        ``test_cases`` is optional and keyword-only, like the other fields:
+        - omitted or ``None``: the question's existing test cases are left
+          unchanged;
+        - a list of test-case dicts (same keys as in ``create_question``:
+          stdin, expected_stdout, is_hidden, sort_order): all existing test
+          cases of the question are replaced by this list. The replacement
+          runs in the same transaction as the detail update, so if any part
+          fails, both the question details and the old test cases stay
+          unchanged. The new test cases get new IDs.
+
+        Storage does not validate ``test_cases`` (e.g. it does not require at
+        least one test case); validate before calling.
 
         Returns the updated question dict (without test cases).
         Raises QuestionNotFoundError if the ID does not exist.
         """
         changes = {
             k: v
-            for k, v in (("title", title), ("description", description), ("language", language))
+            for k, v in (
+                ("title", title),
+                ("description", description),
+                ("language", language),
+                ("max_mark", max_mark),
+            )
             if v is not None
         }
         changes["updated_at"] = _now()
@@ -409,6 +460,12 @@ class QuestionStorage:
             )
             if cur.rowcount == 0:
                 raise QuestionNotFoundError(question_id)
+            if test_cases is not None:
+                conn.execute(
+                    "DELETE FROM Test_Cases WHERE question_id = ?", (question_id,)
+                )
+                for tc in test_cases:
+                    self._insert_test_case(conn, question_id, tc)
             return self._fetch_question(conn, question_id)
 
     def archive_question(self, question_id: int) -> dict[str, Any]:
