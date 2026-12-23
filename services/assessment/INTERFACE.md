@@ -1,29 +1,59 @@
-# Group 5 Assessment API — v1
 
-Group 6 calls Group 5 to assess a student's source code. Group 5 obtains lecturer grading rules from Group 4 through Part B, then runs test cases through the Group 2 controller. This is a synchronous HTTP API.
+# Group 5 Assessment API - v1
 
-## Endpoint
+This document explains how Group 6 can connect to our automated assessment module.
 
-`POST http://127.0.0.1:8001/api/assess`
+Group 6 sends the student's code and question ID to our HTTP server. The server then uses Part B to get the grading information from Group 4 and execute the code through Group 2. Part A checks the results and calculates the marks.
 
-The port is configured using `MPLAB_ASSESSMENT_PORT` (default `8001`). When deployed on the faculty VM, use the VM host instead of `127.0.0.1` and arrange routing/access with the integration team; the provided server binds to loopback by default.
+After that, the server returns the assessment results to Group 6.
 
-Use header `Content-Type: application/json`.
+## 1. API Endpoint
 
-Request example:
+The assessment server uses this endpoint:
 
-```json
-{"question_id": 1, "source_code": "print(1)", "submission_id": "sub-123"}
+```text
+POST http://127.0.0.1:8001/api/assess
 ```
 
-- `question_id`: required positive integer (not a boolean)
-- `source_code`: required string (may be empty)
-- `submission_id`: optional JSON value, echoed in the response
-- Maximum request size: 2 MiB; Content-Length required
+The default port is `8001`, but it can be changed using `MPLAB_ASSESSMENT_PORT`.
 
-## Response
+The server runs on localhost by default. For faculty VM deployment, the host address and access settings need to be arranged with the integration team.
 
-HTTP `200` returns the assessment result from Parts A/B, for example:
+Requests must use this header:
+
+```text
+Content-Type: application/json
+```
+
+## 2. Request Format
+
+Group 6 sends a JSON request containing the question ID and student code.
+
+Example:
+
+```json
+{
+  "question_id": 1,
+  "source_code": "print(1)",
+  "submission_id": "sub-123"
+}
+```
+
+The fields are:
+
+- `question_id` - Required positive integer. Boolean values are not accepted.
+- `source_code` - Required string. An empty string is allowed.
+- `submission_id` - Optional JSON value. It will be included in the response if provided.
+
+The maximum request size is 2 MiB, and the request must include `Content-Length`.
+
+If the request contains invalid or missing required data, the server returns HTTP 400.
+
+## 3. Response Format
+
+When the assessment is successful, the server returns HTTP 200 with the results in JSON format.
+
+Example:
 
 ```json
 {
@@ -33,52 +63,228 @@ HTTP `200` returns the assessment result from Parts A/B, for example:
   "total": 3,
   "score": 6.67,
   "results": [
-    {"test_case_id": 1, "passed": true, "is_hidden": false, "status": "success"}
+    {
+      "test_case_id": 1,
+      "passed": true,
+      "is_hidden": false,
+      "status": "success"
+    },
+    {
+      "test_case_id": 2,
+      "passed": true,
+      "is_hidden": false,
+      "status": "success"
+    },
+    {
+      "test_case_id": 3,
+      "passed": false,
+      "is_hidden": false,
+      "status": "success",
+      "message": "Output did not match expected result."
+    }
   ],
   "submission_id": "sub-123"
 }
 ```
 
-`submission_id` is only present if supplied in the request.
+The response includes:
 
-`POST /api/assess?student=true` runs `sanitize_results_for_student()` before responding, so failed hidden tests do not expose expected or actual output. If omitted, `student=false` is used. Only `true` and `false` are valid flag values. Group 6 should request student view when showing results to students. This flag is not authentication; restrict lecturer/full-view access during integration and deployment.
+- `question_id` - ID of the assessed question.
+- `max_mark` - Maximum marks for the question.
+- `passed` - Number of test cases passed.
+- `total` - Total number of test cases.
+- `score` - Marks obtained by the student.
+- `results` - Results for each test case.
+- `submission_id` - Included only when provided in the request.
 
-## Error responses
+Group 6 can use this information to save and display the assessment results.
 
-Every error has JSON shape `{"error": "message"}`.
+## 4. Student Results
 
-| HTTP | When |
-| --- | --- |
-| 400 | Bad JSON, incorrect/missing request fields, assessment validation issue |
-| 404 | Unknown route, or grading for the question not found |
-| 502 | Group 4 grading service or Group 2 execution controller failed |
-| 503 | Execution controller busy (Part B retries once) |
+The API supports a student view.
+
+To request it, use:
+
+```text
+POST /api/assess?student=true
+```
+
+This calls `sanitize_results_for_student()` before returning the results.
+
+If a hidden test case fails, the server will not return its expected or actual output in the student response.
+
+This prevents students from seeing the answers to hidden test cases.
+
+Only `true` and `false` are accepted for the student flag. If the flag is missing, the default is `false`.
+
+Group 6 should use `student=true` when showing assessment results to students.
+
+The student flag is not an authentication system, so access to full grading results must also be controlled during integration and deployment.
+
+## 5. Error Handling
+
+The server returns different HTTP status codes depending on the problem.
+
+Error responses use this JSON format:
+
+```json
+{
+  "error": "message"
+}
+```
+
+| HTTP Status | Meaning |
+|-------------|---------|
+| 200 | Assessment completed successfully |
+| 400 | Invalid JSON, missing fields, or invalid assessment data |
+| 404 | Question not found or unknown endpoint |
+| 502 | Problem connecting to Group 2 or Group 4 |
+| 503 | Execution controller is busy |
 | 500 | Unexpected server error |
 
-## Dependencies and settings
+For example, if `question_id` is missing, the server returns HTTP 400 instead of trying to assess the code.
 
-- Part B function: `services.assessment.service.assess_question(question_id, source_code)`
-- Group 2 controller: `MPLAB_CONTROLLER_URL` (default `http://127.0.0.1:8000`), timeout at least 65 seconds
-- Group 4 lecturer API: `MPLAB_LECTURER_URL` (default `http://127.0.0.1:8002`)
-- `MPLAB_GRADING_MODE=http` in normal integration, or `storage` locally before Group 4 grading HTTP is ready
-- Group 6 HTTP client timeout: at least **65 seconds** as specified in the group task document. Longer may be needed when there are multiple test cases; coordinate with Group 6.
+This helps other modules identify what went wrong.
 
-Future v1.1 fields (extra per-test context, compile-stop, richer result JSON) require agreement with Group 6 and should not block this v1 pull request.
+## 6. Connection to Other Modules
 
-## Run and test
+Part C works with the existing assessment functions and other MPLab services.
 
-From repository root:
+### Part A - Grading Logic
+
+Part A checks the output of each test case and calculates the final marks.
+
+### Part B - Platform Connection
+
+Part B provides:
+
+```python
+assess_question(question_id, source_code)
+```
+
+This function is located in:
+
+```text
+services/assessment/service.py
+```
+
+It connects the grading functions with the execution controller and lecturer grading data.
+
+### Group 2 - Execution Controller
+
+The controller receives the submitted code and runs it using the selected programming language.
+
+Default address:
+
+```text
+http://127.0.0.1:8000
+```
+
+Environment variable:
+
+```text
+MPLAB_CONTROLLER_URL
+```
+
+### Group 4 - Lecturer Service
+
+Group 4 provides the questions, test cases, and grading information.
+
+Default address:
+
+```text
+http://127.0.0.1:8002
+```
+
+Environment variable:
+
+```text
+MPLAB_LECTURER_URL
+```
+
+### Group 6 - Student Submissions
+
+Group 6 sends assessment requests to our HTTP server and receives the grading results.
+
+Group 6 should use an HTTP timeout of at least 65 seconds. If a question has multiple test cases, a longer timeout may be needed.
+
+## 7. Environment Settings
+
+The assessment module supports these settings:
+
+| Variable | Description |
+|----------|-------------|
+| `MPLAB_ASSESSMENT_PORT` | HTTP server port, default 8001 |
+| `MPLAB_CONTROLLER_URL` | Group 2 controller address |
+| `MPLAB_LECTURER_URL` | Group 4 lecturer service address |
+| `MPLAB_GRADING_MODE` | Selects HTTP or local storage mode |
+| `MPLAB_EXECUTE_TIMEOUT_SECONDS` | Timeout for execution requests |
+
+For normal integration, use:
+
+```text
+MPLAB_GRADING_MODE=http
+```
+
+For local development, we can use:
+
+```text
+MPLAB_GRADING_MODE=storage
+```
+
+The storage mode allows testing with local lecturer question storage before the Group 4 HTTP service is ready.
+
+## 8. Running the Server
+
+Open PowerShell and go to the MPLab project root folder.
+
+Run:
 
 ```powershell
 python -m services.assessment.server
-python -m unittest services.assessment.tests.test_server -v
 ```
 
-In a second PowerShell terminal:
+The server will listen on port 8001 unless another port is configured.
+
+## 9. Testing the API
+
+Open a second PowerShell window.
+
+Send an assessment request:
 
 ```powershell
-$body = @{ question_id = 1; source_code = 'print(1)' } | ConvertTo-Json
+$body = @{
+    question_id = 1
+    source_code = 'print(1)'
+} | ConvertTo-Json
+
 Invoke-RestMethod -Uri 'http://127.0.0.1:8001/api/assess?student=true' -Method Post -ContentType 'application/json' -Body $body
 ```
 
-For a real 200 response, the controller and lecturer services (or local grading storage) must also be available. Invalid-request 400 tests can run independently.
+To receive HTTP 200, the required grading and execution services must also be available.
+
+For a basic validation test, we can leave out `question_id` and check whether the server returns HTTP 400.
+
+## 10. Unit Tests
+
+Run the HTTP API tests from the project root:
+
+```powershell
+python -m unittest services.assessment.tests.test_server -v
+```
+
+To run the complete assessment test suite:
+
+```powershell
+python -m pytest services/assessment/tests -q
+```
+
+The HTTP server unit tests use mocked assessment functions, so the live controller is not required.
+
+## 11. Future Improvements
+
+The current API is version 1.
+
+More features, such as extra test-case information, compile-stop handling, and additional result fields, can be added later.
+
+These changes should be discussed with Group 6 before implementation so both modules use the same request and response format.

@@ -1,25 +1,32 @@
-# Automated assessment (Group 5)
 
-Runs lecturer test cases against student code via Group 2's `POST /api/execute` (Phase B+) and returns a score for Group 6.
+# Automated Assessment (Group 5)
 
-## Phase A (this folder, initial PR)
+This module checks student code using the test cases given by the lecturer. It runs the code through Group 2's execution controller, compares the output with the expected results, and calculates the marks. The assessment results can then be used by Group 6 for student submissions.
 
-- `compare.py` — stdout comparison (LF normalization).
-- `validation.py` — `max_mark` must be a **positive integer** (not bool/float/zero); empty `test_cases` is rejected.
-- `assessor.py` — `assess_submission(source_code, grading, execute_fn=...)` with per-case results and aggregate score.
-- `tests/` — unit tests with **mock** `execute_fn` (no controller or lecturer HTTP).
+## Phase A - Core Assessment
 
-Invalid grading raises `AssessmentValidationError` (subclass of `ValueError`).
+Phase A handles the main grading process.
 
-## Run tests
+- `compare.py` - Compares the program output with the expected output. It also handles line ending differences.
+- `validation.py` - Checks that `max_mark` is a positive integer and that the question has test cases.
+- `assessor.py` - Runs the test cases, checks the results, and calculates the total score.
+- `tests/` - Contains unit tests for the assessment functions without needing the controller or lecturer service.
 
-From the repository root:
+Invalid grading information will raise `AssessmentValidationError`, which is a subclass of `ValueError`.
 
-```bash
-PYTHONPATH=. python -m pytest services/assessment/tests/ -q
+## Run Tests
+
+From the project root folder:
+
+```powershell
+python -m pytest services/assessment/tests -q
 ```
 
-## Grading input shape (agreed with Group 4)
+## Grading Input Format
+
+The grading information is provided by Group 4.
+
+Example:
 
 ```json
 {
@@ -38,7 +45,15 @@ PYTHONPATH=. python -m pytest services/assessment/tests/ -q
 }
 ```
 
-## Assessment output shape
+The grading data includes the question ID, programming language, maximum marks, and test cases.
+
+Each test case contains the expected output and other information needed for assessment.
+
+## Assessment Output Format
+
+After checking the student code, the module returns the assessment results.
+
+Example:
 
 ```json
 {
@@ -58,51 +73,65 @@ PYTHONPATH=. python -m pytest services/assessment/tests/ -q
 }
 ```
 
-Failed hidden cases use a generic message only (`sanitize_results_for_student`).
+The result shows how many test cases passed, the total number of test cases, and the final score.
 
-## Later phases
+For failed hidden test cases, `sanitize_results_for_student()` is used to prevent students from seeing the expected or actual output.
 
-| Phase | Owner focus |
-|-------|-------------|
-| B | `execute_client` (G2), `grading_client` (G4 `/api/questions/{id}/grading` or storage dev mode) |
-| C | HTTP `POST /api/assess` for G6, `INTERFACE.md` |
+## Project Phases
 
-## Platform wiring (Phase B)
+| Phase | Main Work |
+|-------|-----------|
+| A | Core grading functions and unit tests |
+| B | Connect the assessment module to Group 2 and Group 4 |
+| C | Create the HTTP API for Group 6 and document the interface |
 
-- `execute_client.py` sends test cases to Group 2's `POST /api/execute`.
-- `grading_client.py` fetches complete grading data from Group 4 through HTTP or local storage. `max_mark` is required on gradable questions and is passed through unchanged; Phase A `assess_submission` rejects missing or invalid values.
-- `service.py` exposes `assess_question(question_id, source_code)` and keeps assessor Phase A logic independent of HTTP and storage.
+## Phase B - Platform Connection
 
-G4's final HTTP route and port are pending. `MPLAB_GRADING_MODE=storage` is usable now:
-`QuestionStorage()` reads `MPLAB_LECTURER_DB` and requests all test cases with hidden cases included.
+Phase B connects the grading functions to the other parts of MPLab.
 
-## Environment variables
+- `execute_client.py` sends code to Group 2's `POST /api/execute` endpoint.
+- `grading_client.py` gets the test cases and grading information from Group 4.
+- `service.py` provides the `assess_question(question_id, source_code)` function, which connects the grading process with the other services.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `MPLAB_CONTROLLER_URL` | `http://127.0.0.1:8000` | Group 2 controller base URL; trailing `/` is removed |
-| `MPLAB_EXECUTE_TIMEOUT_SECONDS` | `65.0` | Execute HTTP timeout; values below `65` are rejected |
-| `MPLAB_LECTURER_URL` | `http://127.0.0.1:8002` | G4 grading HTTP base URL; final URL/port is pending |
-| `MPLAB_GRADING_MODE` | `http` | `http` for G4 endpoint or `storage` for local `QuestionStorage` |
-| `MPLAB_LECTURER_DB` | Lecturer storage default | SQLite file or `:memory:` used by `QuestionStorage` |
-| `MPLAB_RUN_INTEGRATION` | unset | Set to `1` to enable the live controller integration test |
+The Group 4 HTTP grading endpoint is still pending final integration.
 
-## Controller 503 policy
+For local development, we can use `MPLAB_GRADING_MODE=storage`. This allows the module to read grading information through `QuestionStorage()` without needing the Group 4 HTTP server.
 
-`execute_code()` retries one HTTP 503 once after a 0.5-second default delay.
-A second 503 raises `ControllerBusyError` with `status_code=503` and controller `stderr`.
-Group 6 may add higher-level retry or queue policy later; this client remains a bounded two-attempt client.
+The storage module uses `MPLAB_LECTURER_DB` and includes hidden test cases when getting grading data.
 
-## Running tests
+## Environment Variables
 
-PowerShell:
+These settings are used to configure the assessment module.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MPLAB_CONTROLLER_URL` | `http://127.0.0.1:8000` | Group 2 execution controller address |
+| `MPLAB_EXECUTE_TIMEOUT_SECONDS` | `65.0` | Timeout for code execution requests |
+| `MPLAB_LECTURER_URL` | `http://127.0.0.1:8002` | Group 4 lecturer service address |
+| `MPLAB_GRADING_MODE` | `http` | Use `http` or `storage` mode |
+| `MPLAB_LECTURER_DB` | Lecturer storage default | Database used for question storage |
+| `MPLAB_RUN_INTEGRATION` | Not set | Set to `1` to enable live integration tests |
+
+The execution timeout must be at least 65 seconds.
+
+## Controller Error Handling
+
+If Group 2's execution controller returns HTTP 503, `execute_code()` will retry once after a short delay of 0.5 seconds by default.
+
+If the second attempt also fails, it raises `ControllerBusyError`.
+
+Group 6 can decide whether to add more retry handling or a queue system later.
+
+## Testing Phase B
+
+Run the assessment tests in PowerShell:
 
 ```powershell
 $env:PYTHONPATH="."
 python -m pytest services/assessment/tests -q
 ```
 
-Live integration:
+To run the live integration test:
 
 ```powershell
 $env:MPLAB_RUN_INTEGRATION="1"
@@ -110,38 +139,95 @@ python -m pytest services/assessment/tests/test_integration.py -q
 Remove-Item Env:MPLAB_RUN_INTEGRATION
 ```
 
-Bash:
+For Linux or Bash:
 
 ```bash
 PYTHONPATH=. python -m pytest services/assessment/tests -q
 MPLAB_RUN_INTEGRATION=1 python -m pytest services/assessment/tests/test_integration.py -q
 ```
-## Part C �?Assessment HTTP API
 
-From the repository root, start the assessment server:
+The live integration test needs the related services to be running.
+
+## Phase C - Assessment HTTP API
+
+Part C adds an HTTP server for the assessment module. It receives requests containing a question ID and student code, then calls the existing assessment functions to check the submission.
+
+After the assessment is completed, the server returns the marks and test results in JSON format.
+
+This allows Group 6 to use our grading module through an HTTP request.
+
+### Starting the Server
+
+From the project root folder, run:
 
 ```powershell
 python -m services.assessment.server
 ```
 
-Default endpoint: `POST http://127.0.0.1:8001/api/assess`. Set `MPLAB_ASSESSMENT_PORT` to use a different port. The server binds to localhost; deployment needs agreed routing with the integration team.
+The server uses port 8001 by default.
 
-Request JSON fields: `question_id` (positive integer), `source_code` (string); optional `submission_id` is echoed. Use `?student=true` to hide details for failed hidden test cases.
+API endpoint:
 
-Try an invalid request without running any other service:
+```text
+POST http://127.0.0.1:8001/api/assess
+```
+
+The port can be changed using `MPLAB_ASSESSMENT_PORT`.
+
+By default, the server only listens on localhost. When deploying to the faculty VM, the connection and routing need to be arranged with the integration team.
+
+### Request Format
+
+The server accepts JSON data with the following fields:
+
+- `question_id` - Required positive integer.
+- `source_code` - Required string containing the student's program.
+- `submission_id` - Optional value used to identify the submission.
+
+The server also supports `?student=true` to hide the details of failed hidden test cases.
+
+### Testing the HTTP Server
+
+We can test an invalid request without running the other services.
+
+First, start the server:
+
+```powershell
+python -m services.assessment.server
+```
+
+Open another PowerShell window and run:
 
 ```powershell
 $body = @{ source_code = 'print(1)' } | ConvertTo-Json
-Invoke-WebRequest -Uri http://127.0.0.1:8001/api/assess -Method Post -ContentType application/json -Body $body
+
+Invoke-WebRequest -Uri 'http://127.0.0.1:8001/api/assess' -Method Post -ContentType 'application/json' -Body $body
 ```
 
-Expected HTTP status: 400 (missing `question_id`). A successful grading request also requires Part B's upstream services: Group 2 controller at `MPLAB_CONTROLLER_URL` (default port 8000) and either Group 4 lecturer API via `MPLAB_LECTURER_URL` (default port 8002) or `MPLAB_GRADING_MODE=storage` for local development.
+The expected HTTP status is `400` because the request does not contain `question_id`.
 
-Tests (no network needed):
+A successful grading request also needs Group 2's controller and Group 4's lecturer service, or the local storage mode.
+
+### Running Part C Tests
+
+Run the HTTP server unit tests:
 
 ```powershell
 python -m unittest services.assessment.tests.test_server -v
+```
+
+Run all assessment tests:
+
+```powershell
 python -m pytest services/assessment/tests -q
 ```
 
-See [INTERFACE.md](INTERFACE.md) for exact request/response fields, HTTP errors, environment variables, student results, and the Group 6 integration contract. Group 6 should use a client timeout of at least 65 seconds.
+These unit tests do not need a live network connection.
+
+## API Documentation
+
+More information about the HTTP API can be found in [INTERFACE.md](INTERFACE.md).
+
+It explains the request and response formats, error handling, student results, environment settings, and how Group 6 should connect to the assessment server.
+
+Group 6 should use a client timeout of at least 65 seconds. A longer timeout may be needed when assessing multiple test cases.
