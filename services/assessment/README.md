@@ -116,3 +116,32 @@ Bash:
 PYTHONPATH=. python -m pytest services/assessment/tests -q
 MPLAB_RUN_INTEGRATION=1 python -m pytest services/assessment/tests/test_integration.py -q
 ```
+## Part C â€?Assessment HTTP API
+
+From the repository root, start the assessment server:
+
+```powershell
+python -m services.assessment.server
+```
+
+Default endpoint: `POST http://127.0.0.1:8001/api/assess`. Set `MPLAB_ASSESSMENT_PORT` to use a different port. The server binds to localhost; deployment needs agreed routing with the integration team.
+
+Request JSON fields: `question_id` (positive integer), `source_code` (string); optional `submission_id` is echoed. Use `?student=true` to hide details for failed hidden test cases.
+
+Try an invalid request without running any other service:
+
+```powershell
+$body = @{ source_code = 'print(1)' } | ConvertTo-Json
+Invoke-WebRequest -Uri http://127.0.0.1:8001/api/assess -Method Post -ContentType application/json -Body $body
+```
+
+Expected HTTP status: 400 (missing `question_id`). A successful grading request also requires Part B's upstream services: Group 2 controller at `MPLAB_CONTROLLER_URL` (default port 8000) and either Group 4 lecturer API via `MPLAB_LECTURER_URL` (default port 8002) or `MPLAB_GRADING_MODE=storage` for local development.
+
+Tests (no network needed):
+
+```powershell
+python -m unittest services.assessment.tests.test_server -v
+python -m pytest services/assessment/tests -q
+```
+
+See [INTERFACE.md](INTERFACE.md) for exact request/response fields, HTTP errors, environment variables, student results, and the Group 6 integration contract. Group 6 should use a client timeout of at least 65 seconds.
