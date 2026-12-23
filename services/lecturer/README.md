@@ -29,7 +29,7 @@ The lecturer service integrates with:
 
 **Current Status:** The SQLite storage layer implements question and test-case CRUD operations, archive/unarchive behavior, archived-question retrieval and list filtering, and an idempotent migration that adds `is_archived` without replacing existing question or test-case records. Hidden test cases are excluded by default from question-with-cases and test-case-list retrieval; authorised grading callers must explicitly request them. `get_test_case()` remains a full internal-record accessor.
 
-Question and test-case validation (`question_validation.py`), the question service (`question_service.py`) and the query layer (`question_queries.py`) are implemented and tested. The query layer builds the student view: visible test cases in full, hidden test cases removed, and a `hidden_test_count`. HTTP endpoints and full platform integration remain outstanding. The lecturer endpoint payloads and response shapes are still proposed, and permanent deletion must not be exposed through a service until Group 6 confirms its policy.
+Question and test-case validation (`question_validation.py`), the question service (`question_service.py`) and the query layer (`question_queries.py`) are implemented and tested. The query layer builds the student view: visible test cases in full, hidden test cases removed, and a `hidden_test_count`. The HTTP API (`server.py`, Section 8) serves these on 127.0.0.1:8002, matching the routes Group 3's frontend calls and Group 5's grading client. Access control for lecturer-only requests, nginx deployment and full platform integration remain outstanding. Permanent deletion returns 405 until Group 6 confirms its policy.
 
 ## 2. Group Members and Responsibilities
 
@@ -151,13 +151,15 @@ services/lecturer/
 ├── question_queries.py
 ├── question_validation.py
 ├── question_storage.py
+├── server.py
 └── tests/
     ├── conftest.py
     ├── test_lecturer_questions.py
     ├── test_question_queries.py
     ├── test_question_service.py
     ├── test_question_storage.py
-    └── test_question_validation.py
+    ├── test_question_validation.py
+    └── test_server.py
 ```
 
 ### 5.1 File Responsibilities
@@ -170,14 +172,16 @@ services/lecturer/
 | `question_queries.py` | Question retrieval, listing and deletion | Sanchay |
 | `question_validation.py` | Question and test-case validation | Liang |
 | `question_storage.py` | SQLite database operations | Liang |
+| `server.py` | HTTP API (`/api/questions` routes, Section 8) | Shaif |
 | `tests/conftest.py` | Shared pytest fixtures for isolated database testing | Liang |
 | `tests/test_question_storage.py` | Automated tests for SQLite storage operations | Liang |
 | `tests/test_question_validation.py` | Automated tests for question and test-case validation | Liang |
 | `tests/test_question_service.py` | Automated tests for the question service | Keertti |
 | `tests/test_question_queries.py` | Automated tests for the query layer and student view | Sanchay |
+| `tests/test_server.py` | HTTP API tests against a real server and a temporary database | Shaif |
 | `tests/test_lecturer_questions.py` | Broader lecturer-service tests and integration testing | Liang, with coordination by Shaif |
 
-**Implementation Progress:** The storage implementation includes question and test-case CRUD, archive/unarchive operations, archived-question retrieval and list filtering, and migration from databases without `is_archived`. The interface documentation, isolated database fixture and storage tests are present. The validation, service and query modules and their tests are implemented. `question_queries.get_question_for_student` is the student-facing filtering layer; HTTP endpoints are not built yet.
+**Implementation Progress:** The storage implementation includes question and test-case CRUD, archive/unarchive operations, archived-question retrieval and list filtering, and migration from databases without `is_archived`. The interface documentation, isolated database fixture and storage tests are present. The validation, service and query modules and their tests are implemented. `question_queries.get_question_for_student` is the student-facing filtering layer. The HTTP API (`server.py`) and its tests are implemented.
 
 ## 6. System Architecture and Workflow
 
@@ -350,26 +354,23 @@ The service must ensure:
 
 ## 8. REST API Specification
 
-The lecturer service exposes REST-style JSON endpoints for Group 3's frontend and Group 5's assessment component.
+The lecturer service exposes REST-style JSON endpoints for Group 3's frontend and Group 5's assessment component. They are implemented in `server.py` (Python standard library only, `ThreadingHTTPServer`). Handlers only parse the request, call `question_service` or `question_queries`, and return JSON; validation and SQL stay in those modules. See `INTERFACE.md` for the full contract.
 
-The following endpoints form the proposed integration contract based on Group 4's design and Group 5's response. Archive-related HTTP endpoints remain subject to service-layer implementation and coordination with the other groups.
-
-| Method | Endpoint | Purpose | Caller |
-|---|---|---|---|
-| GET | `/api/questions` | Retrieve a list of questions | Group 3 |
-| GET | `/api/questions/{id}` | Retrieve question details | Group 3 |
-| POST | `/api/questions` | Create a question | Group 3 |
-| PUT | `/api/questions/{id}` | Update a question | Group 3 |
-| DELETE | `/api/questions/{id}` | Permanent deletion, subject to reference checks and agreed policy | Group 3 |
-| GET | `/api/questions/{id}/grading` | Retrieve complete grading information, including hidden test cases | Group 5 |
+| Method | Endpoint | Success | Purpose | Caller |
+|---|---|---|---|---|
+| GET | `/api/questions` | 200 | List questions (plain JSON list). `?include_archived=true` includes archived ones | Group 3 |
+| POST | `/api/questions` | 201 | Create a question | Group 3 |
+| GET | `/api/questions/{id}` | 200 | Student view. Only `?include_hidden=true` returns the lecturer view | Group 3 |
+| PUT | `/api/questions/{id}` | 200 | Update a question | Group 3 |
+| POST | `/api/questions/{id}/archive` | 200 | Archive (no request body) | Group 3 |
+| POST | `/api/questions/{id}/unarchive` | 200 | Unarchive (no request body) | Group 3 |
+| GET | `/api/questions/{id}/grading` | 200 | Grading information, including hidden test cases | Group 5 only, never from outside the VM |
+| OPTIONS | any route above | 204 | CORS preflight | Browsers |
+| DELETE | `/api/questions/{id}` | 405 | Not available: archive instead | — |
 
 ### 8.1 Create Question
 
-**Method:** `POST`
-
-**Endpoint:** `/api/questions`
-
-Creates a new programming question and its associated test cases.
+**`POST /api/questions`** → **201** with the created question, including its `test_cases`, and a `Location: /api/questions/{id}` header.
 
 Example request:
 
@@ -390,134 +391,69 @@ Example request:
 }
 ```
 
-The service validates the request and stores the question and associated test cases.
-
-The question ID and test-case IDs are generated by the database.
-
-New questions default to `is_archived=False`.
+All five fields are required and validated by `validate_question`. Unknown fields (such as the `id` and `is_archived` Group 3's frontend sends) are ignored. The question ID and test-case IDs are generated by the database. New questions are active (`is_archived=false`).
 
 ### 8.2 Retrieve Question List
 
-**Method:** `GET`
-
-**Endpoint:** `/api/questions`
-
-Retrieves a list of programming questions for the frontend.
-
-The proposed summary response includes:
+**`GET /api/questions`** → **200** with a plain JSON list (not wrapped in an object):
 
 ```json
-{
-  "questions": [
-    {
-      "id": 1,
-      "title": "Add Two Numbers",
-      "language": "python",
-      "is_archived": false,
-      "test_case_count": 2
-    }
-  ]
-}
+[
+  {
+    "id": 1,
+    "title": "Add Two Numbers",
+    "description": "Read two numbers and print their sum.",
+    "language": "python",
+    "max_mark": 10,
+    "is_archived": false,
+    "created_at": "2026-12-05T13:45:00+00:00",
+    "updated_at": "2026-12-05T13:45:00+00:00",
+    "test_case_count": 2
+  }
+]
 ```
 
-`test_case_count` is the number of test cases of the question, hidden ones included (`question_queries.list_questions`). The test cases themselves are not part of the list.
+`test_case_count` is the number of test cases of the question, hidden ones included. The test cases themselves are not part of the list.
 
-Archived questions should be excluded from the normal exercise list by default. The storage interface provides an option to include archived questions when required.
-
-The final list response format and visibility requirements must be confirmed with Group 3.
+Archived questions are left out unless the query is exactly `?include_archived=true`.
 
 ### 8.3 Retrieve Individual Question
 
-**Method:** `GET`
+**`GET /api/questions/{id}`** → **200** with the student view (`question_queries.get_question_for_student`): the question fields, the visible test cases in full (`stdin` and `expected_stdout` included), and `hidden_test_count`. Hidden test cases are removed completely: no ID, input or expected output.
 
-**Endpoint:** `/api/questions/{id}`
+**`GET /api/questions/{id}?include_hidden=true`** → **200** with the lecturer view (`get_question_for_lecturer`): all test cases, hidden ones included, and no `hidden_test_count`. Only exactly `include_hidden=true` does this; any other value (`1`, `TRUE`, `yes`, empty, repeated) returns the student view.
 
-Retrieves an individual question for display to students or use by the frontend.
+Archived questions remain retrievable by their original IDs, so existing submissions can still display their question.
 
-The response may include:
-
-- Question ID.
-- Title.
-- Description.
-- Required programming language.
-- Archive status where appropriate.
-- Student-visible test-case information, according to the agreed frontend requirements.
-
-`question_queries.get_question_for_student` builds this view: visible test cases are returned in full (`stdin` and `expected_stdout` included); hidden test cases are removed completely, and only their number is returned as `hidden_test_count` (`0` when there are none).
-
-Archived questions must remain retrievable by their original IDs, particularly when an existing submission needs to display its original question.
-
-**Security requirement:** Hidden test-case expected outputs must never be exposed through this student-facing endpoint.
-
-The exact visibility and sample-input response format must be confirmed with Group 3.
+**Security requirement:** the default `GET` never contains hidden test data. **`?include_hidden=true` has no access control yet**: anyone who can reach the API can request the lecturer view. Authentication for lecturer-only requests must be agreed and added before deployment to students.
 
 ### 8.4 Update Question
 
-**Method:** `PUT`
+**`PUT /api/questions/{id}`** → **200** with the updated question (without `test_cases`).
 
-**Endpoint:** `/api/questions/{id}`
-
-Updates an existing question and its associated test cases.
-
-The update operation must:
-
-- Verify that the question exists.
-- Validate the submitted information.
-- Preserve the question's stable ID.
-- Update the associated test cases according to the agreed update behavior.
-- Maintain database consistency.
+Only the fields that are sent are changed (`validate_question_update`); at least one of `title`, `description`, `language`, `max_mark`, `test_cases` must be sent. If `test_cases` is sent, it replaces all of the question's test cases in the same transaction as the other changes; the new test cases always get new IDs. The question ID never changes. `is_archived` in the body is ignored: use the archive routes.
 
 ### 8.5 Archive and Unarchive Question
 
-The storage interface defines the following operations:
+**`POST /api/questions/{id}/archive`** and **`POST /api/questions/{id}/unarchive`** → **200** with the updated question. No request body is needed; any body is ignored. Repeating the call is harmless.
 
-- `archive_question(question_id)` — marks a question as archived.
-- `unarchive_question(question_id)` — restores a question to active status.
-
-Archiving must not delete the question, change its ID or remove its associated test cases.
-
-The service/API routes for these operations must be coordinated with Group 3 before implementation.
+Archiving does not delete the question, change its ID or remove its test cases. An archived question is left out of the default list but can still be retrieved and graded.
 
 The submission service must reject new submissions for archived questions. This behaviour must be coordinated with Group 6.
 
 ### 8.6 Permanent Question Deletion
 
-**Method:** `DELETE`
+**`DELETE /api/questions/{id}`** → **405** with `{"message": "Permanent deletion is not available. Archive the question instead."}`, whether or not the question exists.
 
-**Endpoint:** `/api/questions/{id}`
-
-Permanent deletion is separate from archiving.
-
-A question must not be permanently deleted while existing submissions still reference it.
-
-Before permanent deletion is allowed, the service must verify that the question is no longer referenced by submissions. The final permanent-deletion and retention policy must be agreed with Group 6.
-
-For questions that are simply no longer relevant, archiving should be used instead.
+A question must not be permanently deleted while existing submissions still reference it. Permanent deletion stays unavailable until the deletion and retention policy is agreed with Group 6. Use archiving instead.
 
 ### 8.7 Retrieve Grading Information
 
-**Method:** `GET`
-
-**Endpoint:** `/api/questions/{id}/grading`
-
-This endpoint is intended for Group 5's assessment service.
-
-It returns the complete question information, including the question's `max_mark`, and all associated test cases, including:
-
-- Test-case IDs.
-- Question IDs.
-- Standard input.
-- Expected standard output.
-- Hidden or visible status.
-- Execution order.
-
-Example response:
+**`GET /api/questions/{id}/grading`** → **200** with `question_queries.get_grading`:
 
 ```json
 {
   "question_id": 1,
-  "title": "Add Two Numbers",
-  "description": "Read two numbers and print their sum.",
   "language": "python",
   "max_mark": 10,
   "test_cases": [
@@ -541,24 +477,59 @@ Example response:
 }
 ```
 
-This response is intended for assessment use, not direct student access.
-
-Access restrictions for this endpoint must be agreed upon and implemented before deployment.
+This endpoint is for Group 5's assessment service only. Group 5's `fetch_grading` calls it directly on `http://127.0.0.1:8002` (tested in `tests/test_server.py`). It works for archived questions too. Its responses never carry CORS headers, so browsers on other origins cannot read it, and nginx must block it from outside (Section 8.9).
 
 ### 8.8 Error Handling
 
-The service should return consistent JSON error responses for:
+Every error is JSON:
 
-- Invalid question data.
-- Missing required fields.
-- Unsupported languages.
-- Unknown question IDs.
-- Invalid test-case information.
-- Database operation failures.
-- Invalid request formats.
-- Attempts to submit to archived questions, where the submission service enforces this rule.
+```json
+{"message": "Validation failed", "errors": [{"field": "language", "message": "must be one of: c, cpp, ..."}]}
+```
 
-The exact HTTP status codes and error response structure must be agreed with Group 3 and Group 5.
+`errors` is present only for validation errors; all other errors have `message` only.
+
+| Status | When |
+|---|---|
+| 400 | Validation error (with `errors`), invalid JSON, body not a JSON object, invalid question ID (not a positive integer, or too large for SQLite), invalid `Content-Length`, chunked body |
+| 404 | Unknown question (`Question {id} not found`) or unknown route (`Not found`). Trailing slashes are unknown routes |
+| 405 | Wrong method for the route (with an `Allow` header); `DELETE` on a question has the message from Section 8.6 |
+| 413 | Request body over 1 MB (1,048,576 bytes) |
+| 500 | Database or unexpected error: `{"message": "Internal server error"}`. The details are logged to stderr and never returned |
+
+CORS: `Access-Control-Allow-Origin: *` is sent on every response, including errors, except on the grading route. `OPTIONS` allows `GET, POST, PUT, OPTIONS` and the `Content-Type` header. Responses also carry `Cache-Control: no-store`.
+
+Rejecting submissions to archived questions is the submission service's job (Group 6), not this API's.
+
+### 8.9 Running the Server and nginx
+
+Run from the repository root:
+
+```powershell
+python -m services.lecturer.server
+```
+
+- Listens on **127.0.0.1 only**, never on a public interface.
+- Port: `MPLAB_LECTURER_PORT`, default **8002** (the port Group 5's `grading_client.py` already uses).
+- Database: `MPLAB_DB`, then `MPLAB_LECTURER_DB`, then `services/lecturer/lecturer_questions.db` (Section 4).
+- Stop with Ctrl+C. Request logs and error details go to stderr.
+
+nginx already sends `/api/` to the execution controller (port 8000). It must send `/api/questions` to port 8002 instead, and must **block `/api/questions/{id}/grading` from outside**. Group 5 reaches the grading route directly on 127.0.0.1:8002, not through nginx. For example:
+
+```nginx
+# Grading data (all hidden test cases) is for Group 5 on this machine only.
+# Regex locations win over the prefix location below.
+location ~* ^/api/questions/.*/grading {
+    return 404;
+}
+
+location /api/questions {
+    proxy_pass http://127.0.0.1:8002;
+    client_max_body_size 1m;
+}
+```
+
+After deploying, check from outside the VM that `GET /api/questions/1/grading` returns nginx's 404 and that `GET /api/questions` still works.
 
 ## 9. Integration with Other Groups
 
@@ -785,6 +756,16 @@ Result:
 
 The suite covers storage CRUD, hidden-test retrieval, archiving, migration, input validation, service coordination and error mapping, and the student, lecturer and grading views (including that hidden test data never appears in the student view). These are not evidence that the HTTP endpoints or cross-group integration are complete; those still require implementation and tests.
 
+**Lecturer HTTP API Test Evidence:** After `server.py` was added, the same command gave:
+
+- 497 tests collected (104 storage + 160 validation + 63 service + 21 queries + 149 server).
+- 497 tests passed.
+- 0 failures.
+- 0 errors.
+- Environment: Python 3.14.3.
+
+`tests/test_server.py` runs a real server on a free port with a temporary database and covers every route, every error status, CORS, the 1 MB limit, that hidden test data never appears in the default `GET`, and Group 5's `fetch_grading` over HTTP. It is not evidence of deployment, access control or integration with Group 3 and Group 6 on the VM.
+
 ## 11. GitHub Development and Integration
 
 **Official Repository:** https://github.com/lollookka/MPLab
@@ -822,7 +803,7 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 
 ## 12. Development Status
 
-**Current Phase:** Phase 3 — SQLite storage, validation, service and query layers implemented and tested; HTTP endpoints and integration remain
+**Current Phase:** Phase 4 — storage, validation, service, query layers and HTTP API implemented and tested; access control, deployment and integration remain
 
 | Component | Status |
 |---|---|
@@ -837,16 +818,18 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 | Hidden-test filtering and deterministic ordering | Implemented for question-with-cases and test-case-list retrieval; `get_test_case()` returns a complete internal record |
 | Storage interface documentation (`INTERFACE.md`) | Updated with defaults and hidden-output security guidance |
 | Storage test fixture (`conftest.py`) | Implemented |
-| Lecturer tests | 348 passed locally on Python 3.14.3 (104 storage, 160 validation, 63 service, 21 queries) |
+| Lecturer tests | 497 passed locally on Python 3.14.3 (104 storage, 160 validation, 63 service, 21 queries, 149 server) |
 | Question validation (`question_validation.py`) | Implemented to the Group 5 agreement: `ValidationError`, `validate_question`, `validate_question_update`, `validate_test_case`; collects all errors; 160 tests in `tests/test_question_validation.py` |
 | Question service (`question_service.py`) | Implemented: create, update (with atomic test-case replacement), archive, unarchive; maps storage errors to `QuestionServiceNotFoundError` / `QuestionServiceDatabaseError` |
 | Question queries (`question_queries.py`) | Implemented: `list_questions` (with `test_case_count`), `get_question_for_student` (with `hidden_test_count`), `get_question_for_lecturer`, `get_grading` |
 | Student-facing filtering of hidden test cases | Implemented in `get_question_for_student`: hidden test cases are removed completely; visible ones keep `expected_stdout` |
-| Grading retrieval | Implemented in `get_grading`; authorised endpoint/access control remain unimplemented |
-| HTTP endpoints | Not built |
-| Permanent deletion policy | Requires Group 6 confirmation; do not expose storage deletion through a service until confirmed |
+| Grading retrieval | Implemented in `get_grading` and `GET /api/questions/{id}/grading`; Group 5's `fetch_grading` tested over HTTP. Protected only by nginx blocking it from outside |
+| HTTP API (`server.py`) | Implemented: all Section 8 routes, JSON errors, CORS, 1 MB body limit, 127.0.0.1 on port 8002 (`MPLAB_LECTURER_PORT`); 149 tests in `tests/test_server.py` |
+| Access control for `?include_hidden=true` | Not implemented; must be agreed and added before deployment to students |
+| nginx routing (`/api/questions` to 8002, grading blocked from outside) | Documented (Section 8.9); not yet deployed |
+| Permanent deletion policy | Requires Group 6 confirmation; `DELETE /api/questions/{id}` returns 405 until confirmed |
 | Frontend integration | Pending |
-| Assessment integration | Pending |
+| Assessment integration | Grading route works with Group 5's `fetch_grading` locally; end-to-end on the VM pending |
 | Submission integration | Pending |
 | Group 5 partner review | Required before merging changes to `services/lecturer/` |
 
@@ -869,9 +852,12 @@ Before implementing these modules, confirm the validation error representation a
 1. Agree the missing validation, service and query contracts with the relevant groups.
 2. ~~Implement validation and focused tests against the agreed rules and API language list.~~ Done.
 3. ~~Implement service coordination and query projections without exposing hidden expected outputs.~~ Done.
-4. ~~Add tests for authorized grading retrieval, student-safe responses, archive handling and storage error mapping.~~ Done; access control for grading retrieval is still to be agreed and built with the HTTP endpoints.
-5. Confirm Group 6's permanent-deletion policy before exposing any permanent-delete operation.
-6. Verify frontend, assessment and submission integration, then request the required Group 5 partner review before merging.
+4. ~~Add tests for authorized grading retrieval, student-safe responses, archive handling and storage error mapping.~~ Done.
+5. ~~Build the HTTP endpoints.~~ Done (`server.py`, Section 8).
+6. Agree and add access control for lecturer-only requests (`?include_hidden=true`, create, update, archive) before deployment to students.
+7. Configure nginx as in Section 8.9 and check from outside that the grading route is blocked.
+8. Confirm Group 6's permanent-deletion policy before exposing any permanent-delete operation.
+9. Verify frontend, assessment and submission integration, then request the required Group 5 partner review before merging.
 
 ## 14. References
 

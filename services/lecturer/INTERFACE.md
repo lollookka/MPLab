@@ -2,7 +2,7 @@
 
 **Owner:** Liang Bohao  
 **Used by:** `question_service.py` (Keertti), `question_queries.py` (Sanchay)  
-**Status:** Storage, validation, service and queries implemented. See [`question_validation.py`](#question_validationpy), [`question_service.py`](#question_servicepy) and [`question_queries.py`](#question_queriespy) at the end of this file.
+**Status:** Storage, validation, service, queries and HTTP API implemented. See [`question_validation.py`](#question_validationpy), [`question_service.py`](#question_servicepy), [`question_queries.py`](#question_queriespy) and [`server.py` (HTTP API)](#serverpy-http-api) at the end of this file.
 
 This module saves and loads questions and test cases in SQLite (schema: README Section 7). It **does not validate input**. Run validation first. Storage passes values such as `language="Python3"` or `sort_order=-1` straight to the database. It rejects only what the database rejects: `None` in a required field, or a test case for a question that doesn't exist.
 
@@ -225,4 +225,93 @@ Both service errors subclass `QuestionServiceError`; the storage error is in `._
 - Visible test cases keep `expected_stdout`, so students can check their output against them.
 - Hidden test cases are removed **completely**: no ID, input or expected output appears anywhere in the response. Only their number is given.
 - This is the only function whose result may be returned to students. Do not return `get_question_for_lecturer` or `get_grading` results to students.
+
+---
+
+## `server.py` (HTTP API)
+
+Standard library only (`ThreadingHTTPServer`). Handlers parse the request, call `question_service` / `question_queries`, and return JSON. No SQL or validation rules live here.
+
+### How to run
+
+From the repository root:
+
+```powershell
+python -m services.lecturer.server
+```
+
+| Setting | Value |
+|---|---|
+| Address | `127.0.0.1` only (not configurable) |
+| Port | `MPLAB_LECTURER_PORT`, default **8002** (Group 5's `grading_client.py` default). Must be 1–65535 |
+| Database | `MPLAB_DB`, then `MPLAB_LECTURER_DB`, then the default file (see top of this file) |
+| Request body limit | 1 MB (1,048,576 bytes), same as nginx `client_max_body_size 1m` |
+| Logs | Requests and error details go to stderr |
+
+In code (tests): `make_server(port=0, storage=QuestionStorage(path))` returns a server that is not started yet; `server.server_port` is the port picked; run `server.serve_forever()` in a thread and stop with `server.shutdown()`.
+
+### Routes
+
+| Method | Path | Calls | Success |
+|---|---|---|---|
+| GET | `/api/questions` | `list_questions(include_archived=...)` | 200, plain JSON list, each item with `test_case_count`. Only exactly `?include_archived=true` includes archived questions |
+| POST | `/api/questions` | `create_question(body)` | 201, the created question with `test_cases`; `Location: /api/questions/{id}` |
+| GET | `/api/questions/{id}` | `get_question_for_student` | 200, student view: visible test cases in full, `hidden_test_count` |
+| GET | `/api/questions/{id}?include_hidden=true` | `get_question_for_lecturer` | 200, lecturer view: all test cases. Any other value of `include_hidden` gives the student view |
+| PUT | `/api/questions/{id}` | `update_question(id, body)` | 200, the updated question (no `test_cases`) |
+| POST | `/api/questions/{id}/archive` | `archive_question` | 200, the updated question. No body needed; a body is ignored |
+| POST | `/api/questions/{id}/unarchive` | `unarchive_question` | 200, the updated question. No body needed; a body is ignored |
+| GET | `/api/questions/{id}/grading` | `get_grading` | 200, `{"question_id", "language", "max_mark", "test_cases"}`, all test cases. Group 5 only |
+| OPTIONS | any route above | — | 204, CORS preflight (no CORS headers on the grading route) |
+| DELETE | `/api/questions/{id}` | — | 405, `Permanent deletion is not available. Archive the question instead.` |
+
+`{id}` must be a positive integer written in plain digits without leading zeros, at most 2^63 − 1. Paths are matched exactly: a trailing slash or extra segment is an unknown route (404).
+
+### Errors
+
+Always JSON. `errors` is present **only** for validation errors:
+
+```json
+{"message": "Validation failed", "errors": [{"field": "test_cases[0].is_hidden", "message": "must be a boolean"}]}
+```
+
+| Status | `message` | When |
+|---|---|---|
+| 400 | `Validation failed` (+ `errors`) | `ValidationError` from the service |
+| 400 | `Request body must be valid JSON` | Body is empty, not UTF-8, or not valid JSON (POST create, PUT) |
+| 400 | `Request body must be a JSON object` | Body is valid JSON but not an object, e.g. a list |
+| 400 | `Invalid question ID` | `{id}` is not a positive integer (`abc`, `0`, `-1`, `01`, `1.5`, too large) |
+| 400 | `Invalid Content-Length header` / `Request body must be sent with Content-Length` | Malformed `Content-Length`, or a chunked body |
+| 404 | `Question {id} not found` | `QuestionServiceNotFoundError` or storage `NotFoundError` |
+| 404 | `Not found` | Unknown route |
+| 405 | `Method {METHOD} is not allowed` | Wrong method for the route; the `Allow` header lists the right ones. `DELETE` on a question uses the deletion message above |
+| 413 | `Request body is larger than 1 MB` | `Content-Length` over 1,048,576 |
+| 500 | `Internal server error` | `QuestionServiceDatabaseError`, `StorageError` or any unexpected exception. The traceback is logged to stderr and **never** returned |
+
+### CORS and headers
+
+- `Access-Control-Allow-Origin: *` on every response, errors included, **except** any response for `/api/questions/{id}/grading`.
+- `OPTIONS` returns `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and `Access-Control-Allow-Headers: Content-Type`.
+- Every response has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. The `Server` header does not show the Python version.
+
+### nginx
+
+nginx already sends `/api/` to the execution controller (port 8000). It must send `/api/questions` to **127.0.0.1:8002**, and must **block `/api/questions/{id}/grading` from outside**: that route returns every hidden test case. Group 5 calls it directly on 127.0.0.1:8002, not through nginx.
+
+```nginx
+# Regex locations win over prefix locations, so this is checked first.
+location ~* ^/api/questions/.*/grading {
+    return 404;
+}
+
+location /api/questions {
+    proxy_pass http://127.0.0.1:8002;
+    client_max_body_size 1m;
+}
+```
+
+### Security notes
+
+- The default `GET /api/questions/{id}` never contains hidden test data (tested).
+- `?include_hidden=true`, `POST`, `PUT` and archive/unarchive have **no access control yet**. Anyone who can reach the API through nginx can read hidden test cases with `?include_hidden=true` or change questions. Lecturer authentication must be agreed and added before deployment to students.
 
