@@ -489,3 +489,26 @@ def test_unarchive_database_error(storage, valid_data, monkeypatch):
 
     with pytest.raises(QuestionServiceDatabaseError):
         unarchive_question(original["id"], storage=storage)
+
+
+def test_create_huge_max_mark_raises_service_error(storage, valid_data):
+    # Passes validation (a positive int) but does not fit in SQLite INTEGER.
+    valid_data["max_mark"] = 2**63
+
+    with pytest.raises(QuestionServiceDatabaseError):
+        create_question(valid_data, storage=storage)
+
+    assert storage.list_questions() == []
+
+
+def test_update_huge_max_mark_raises_service_error(storage, valid_data):
+    original = create_question(valid_data, storage=storage)
+
+    with pytest.raises(QuestionServiceDatabaseError):
+        update_question(
+            original["id"],
+            {"max_mark": 2**63},
+            storage=storage,
+        )
+
+    assert storage.get_question(original["id"])["max_mark"] == 10

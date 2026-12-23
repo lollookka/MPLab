@@ -405,6 +405,23 @@ class TestTestCases:
         assert storage.list_test_cases(q["id"]) == [second]
         assert storage.get_question(q["id"])["id"] == q["id"]  # question untouched
 
+    def test_replaced_test_case_ids_are_not_reused(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2)])
+        old_ids = {t["id"] for t in q["test_cases"]}
+        storage.update_question(q["id"], test_cases=[tc(1), tc(2)])
+        new_ids = {t["id"] for t in storage.list_test_cases(q["id"], include_hidden=True)}
+        assert new_ids.isdisjoint(old_ids)
+        assert min(new_ids) > max(old_ids)
+
+    def test_deleted_test_case_id_is_not_reused(self, storage):
+        q = make_question(storage, test_cases=[tc(1), tc(2)])
+        last = q["test_cases"][-1]
+        storage.delete_test_case(last["id"])
+        added = storage.add_test_case(q["id"], "x", "y", False, 3)
+        assert added["id"] > last["id"]
+        with pytest.raises(TestCaseNotFoundError):
+            storage.get_test_case(last["id"])
+
 
 # ---------------------------------------------------------------------------
 # Unknown IDs
@@ -500,6 +517,24 @@ class TestDatabaseErrors:
                 conn.execute("UPDATE Questions SET title = 'changed' WHERE id = ?", (q["id"],))
                 conn.execute("INSERT INTO Questions (title) VALUES (NULL)")
         assert storage.get_question(q["id"])["title"] == "Add Two Numbers"
+
+    def test_integer_too_large_raises_storage_error(self, storage):
+        with pytest.raises(StorageError) as info:
+            make_question(storage, max_mark=2**63)
+        assert isinstance(info.value.__cause__, OverflowError)
+        assert storage.list_questions() == []
+
+    def test_unencodable_text_raises_storage_error(self, storage):
+        with pytest.raises(StorageError) as info:
+            make_question(storage, title="bad \ud800 title")
+        assert isinstance(info.value.__cause__, UnicodeEncodeError)
+        assert storage.list_questions() == []
+
+    def test_overflow_rolls_back_test_case_replacement(self, storage):
+        q = make_question(storage, test_cases=[tc(1)])
+        with pytest.raises(StorageError):
+            storage.update_question(q["id"], test_cases=[tc(2**63)])
+        assert storage.list_test_cases(q["id"]) == q["test_cases"]
 
     def test_storage_error_after_table_dropped(self, storage):
         q = make_question(storage)

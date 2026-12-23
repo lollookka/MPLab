@@ -29,7 +29,7 @@ The lecturer service integrates with:
 
 **Current Status:** The SQLite storage layer implements question and test-case CRUD operations, archive/unarchive behavior, archived-question retrieval and list filtering, and an idempotent migration that adds `is_archived` without replacing existing question or test-case records. Hidden test cases are excluded by default from question-with-cases and test-case-list retrieval; authorised grading callers must explicitly request them. `get_test_case()` remains a full internal-record accessor.
 
-Question and test-case validation (`question_validation.py`) is implemented and tested. Service/query layers and full platform integration remain outstanding. The lecturer endpoint payloads and response shapes are still proposed, and permanent deletion must not be exposed through a service until Group 6 confirms its policy.
+Question and test-case validation (`question_validation.py`), the question service (`question_service.py`) and the query layer (`question_queries.py`) are implemented and tested. The query layer builds the student view: visible test cases in full, hidden test cases removed, and a `hidden_test_count`. HTTP endpoints and full platform integration remain outstanding. The lecturer endpoint payloads and response shapes are still proposed, and permanent deletion must not be exposed through a service until Group 6 confirms its policy.
 
 ## 2. Group Members and Responsibilities
 
@@ -154,7 +154,10 @@ services/lecturer/
 └── tests/
     ├── conftest.py
     ├── test_lecturer_questions.py
-    └── test_question_storage.py
+    ├── test_question_queries.py
+    ├── test_question_service.py
+    ├── test_question_storage.py
+    └── test_question_validation.py
 ```
 
 ### 5.1 File Responsibilities
@@ -169,9 +172,12 @@ services/lecturer/
 | `question_storage.py` | SQLite database operations | Liang |
 | `tests/conftest.py` | Shared pytest fixtures for isolated database testing | Liang |
 | `tests/test_question_storage.py` | Automated tests for SQLite storage operations | Liang |
+| `tests/test_question_validation.py` | Automated tests for question and test-case validation | Liang |
+| `tests/test_question_service.py` | Automated tests for the question service | Keertti |
+| `tests/test_question_queries.py` | Automated tests for the query layer and student view | Sanchay |
 | `tests/test_lecturer_questions.py` | Broader lecturer-service tests and integration testing | Liang, with coordination by Shaif |
 
-**Implementation Progress:** The storage implementation includes question and test-case CRUD, archive/unarchive operations, archived-question retrieval and list filtering, and migration from databases without `is_archived`. The interface documentation, isolated database fixture and storage tests are present. The validation module and its tests are implemented. The service and query modules remain unimplemented; there is no student-facing filtering layer yet.
+**Implementation Progress:** The storage implementation includes question and test-case CRUD, archive/unarchive operations, archived-question retrieval and list filtering, and migration from databases without `is_archived`. The interface documentation, isolated database fixture and storage tests are present. The validation, service and query modules and their tests are implemented. `question_queries.get_question_for_student` is the student-facing filtering layer; HTTP endpoints are not built yet.
 
 ## 6. System Architecture and Workflow
 
@@ -270,7 +276,7 @@ Group 5 confirmed the following test-case structure.
 
 | Field | Data Type | Requirement | Description |
 |---|---|---|---|
-| `id` | INTEGER | Required, primary key | Unique test-case identifier |
+| `id` | INTEGER | Required, primary key, AUTOINCREMENT | Unique test-case identifier; IDs of deleted test cases are never reused |
 | `question_id` | INTEGER | Required, foreign key | Associated question identifier |
 | `stdin` | TEXT | Required | Input supplied to the submitted program |
 | `expected_stdout` | TEXT | Required | Expected program output |
@@ -407,11 +413,14 @@ The proposed summary response includes:
       "id": 1,
       "title": "Add Two Numbers",
       "language": "python",
-      "is_archived": false
+      "is_archived": false,
+      "test_case_count": 2
     }
   ]
 }
 ```
+
+`test_case_count` is the number of test cases of the question, hidden ones included (`question_queries.list_questions`). The test cases themselves are not part of the list.
 
 Archived questions should be excluded from the normal exercise list by default. The storage interface provides an option to include archived questions when required.
 
@@ -433,6 +442,8 @@ The response may include:
 - Required programming language.
 - Archive status where appropriate.
 - Student-visible test-case information, according to the agreed frontend requirements.
+
+`question_queries.get_question_for_student` builds this view: visible test cases are returned in full (`stdin` and `expected_stdout` included); hidden test cases are removed completely, and only their number is returned as `hidden_test_count` (`0` when there are none).
 
 Archived questions must remain retrievable by their original IDs, particularly when an existing submission needs to display its original question.
 
@@ -764,7 +775,15 @@ Result:
 - 0 errors.
 - Environment: Python 3.13.
 
-The suite covers storage CRUD, hidden-test retrieval, archiving, migration, and input validation. These are not evidence that the full lecturer service or its integrations are complete. Service/query behavior, student-safe response filtering and cross-group integration still require implementation and tests.
+**Lecturer Service and Query Test Evidence:** After `question_service.py` and `question_queries.py` were added, the same command gave:
+
+- 348 tests collected (104 storage + 160 validation + 63 service + 21 queries).
+- 348 tests passed.
+- 0 failures.
+- 0 errors.
+- Environment: Python 3.14.3.
+
+The suite covers storage CRUD, hidden-test retrieval, archiving, migration, input validation, service coordination and error mapping, and the student, lecturer and grading views (including that hidden test data never appears in the student view). These are not evidence that the HTTP endpoints or cross-group integration are complete; those still require implementation and tests.
 
 ## 11. GitHub Development and Integration
 
@@ -803,7 +822,7 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 
 ## 12. Development Status
 
-**Current Phase:** Phase 2 — SQLite storage and validation implemented and tested; service and query layers remain
+**Current Phase:** Phase 3 — SQLite storage, validation, service and query layers implemented and tested; HTTP endpoints and integration remain
 
 | Component | Status |
 |---|---|
@@ -818,12 +837,13 @@ Changes should be reviewed and tested before a pull request is submitted to `mai
 | Hidden-test filtering and deterministic ordering | Implemented for question-with-cases and test-case-list retrieval; `get_test_case()` returns a complete internal record |
 | Storage interface documentation (`INTERFACE.md`) | Updated with defaults and hidden-output security guidance |
 | Storage test fixture (`conftest.py`) | Implemented |
-| Lecturer storage tests | 94 passed locally on Python 3.14.3 |
+| Lecturer tests | 348 passed locally on Python 3.14.3 (104 storage, 160 validation, 63 service, 21 queries) |
 | Question validation (`question_validation.py`) | Implemented to the Group 5 agreement: `ValidationError`, `validate_question`, `validate_question_update`, `validate_test_case`; collects all errors; 160 tests in `tests/test_question_validation.py` |
-| Question service (`question_service.py`) | Not implemented; routes, service signatures and error mapping need definition |
-| Question queries (`question_queries.py`) | Not implemented; student and grading response contracts need confirmation |
-| Student-facing filtering of hidden expected outputs | Not implemented; no query/response layer exists yet |
-| Grading retrieval | Storage supports explicit inclusion of hidden test cases; authorised endpoint/access control remain unimplemented |
+| Question service (`question_service.py`) | Implemented: create, update (with atomic test-case replacement), archive, unarchive; maps storage errors to `QuestionServiceNotFoundError` / `QuestionServiceDatabaseError` |
+| Question queries (`question_queries.py`) | Implemented: `list_questions` (with `test_case_count`), `get_question_for_student` (with `hidden_test_count`), `get_question_for_lecturer`, `get_grading` |
+| Student-facing filtering of hidden test cases | Implemented in `get_question_for_student`: hidden test cases are removed completely; visible ones keep `expected_stdout` |
+| Grading retrieval | Implemented in `get_grading`; authorised endpoint/access control remain unimplemented |
+| HTTP endpoints | Not built |
 | Permanent deletion policy | Requires Group 6 confirmation; do not expose storage deletion through a service until confirmed |
 | Frontend integration | Pending |
 | Assessment integration | Pending |
@@ -841,15 +861,15 @@ This status does not imply that the complete Lecturer Question Management servic
 The following contract-first proposal captures the intended responsibilities without defining undocumented function signatures or endpoint responses:
 
 - **`question_validation.py`** (done; see `INTERFACE.md`): require title and description to be non-empty strings (confirm whitespace and length policy); require `language` to be one of the ten exact lowercase values in `API_SPEC.md` Section 4 (`c`, `cpp`, `java`, `python`, `javascript`, `go`, `ruby`, `php`, `haskell`, `prolog`); validate required test-case fields and their types (`stdin`/`expected_stdout` strings, `is_hidden` boolean, and `sort_order` positive integer). Reject booleans for `sort_order` explicitly (`bool` is a subclass of `int` in Python). Agree validator function signatures and validation-error format before implementing the module.
-- **`question_service.py`:** coordinate validation with storage for creation, editing, archiving and unarchiving; preserve existing test cases unless an agreed update contract says otherwise; map storage exceptions through an agreed service error contract. Do not expose permanent deletion until Group 6 confirms the reference/retention policy.
-- **`question_queries.py`:** list active questions by default; retrieve questions by ID including archived questions needed for historical submissions; provide hidden test cases to Group 5 only through an authorised grading path that explicitly passes `include_hidden=True`; build student-facing response data that never includes hidden expected outputs. Do not return raw storage records or `get_test_case()` results directly to students.
+- **`question_service.py`** (done; see `INTERFACE.md`): coordinate validation with storage for creation, editing, archiving and unarchiving; preserve existing test cases unless an agreed update contract says otherwise; map storage exceptions through an agreed service error contract. Do not expose permanent deletion until Group 6 confirms the reference/retention policy.
+- **`question_queries.py`** (done; see `INTERFACE.md`): list active questions by default; retrieve questions by ID including archived questions needed for historical submissions; provide hidden test cases to Group 5 only through an authorised grading path that explicitly passes `include_hidden=True`; build student-facing response data that never includes hidden expected outputs. Do not return raw storage records or `get_test_case()` results directly to students.
 
 Before implementing these modules, confirm the validation error representation and callable signatures, Group 3's student-facing fields and response shapes, the Group 5 grading access contract, archive service routes, and Group 6's permanent-deletion policy. The README's REST examples are proposals, not a finalized API contract.
 
 1. Agree the missing validation, service and query contracts with the relevant groups.
-2. Implement validation and focused tests against the agreed rules and API language list.
-3. Implement service coordination and query projections without exposing hidden expected outputs.
-4. Add tests for authorized grading retrieval, student-safe responses, archive handling and storage error mapping.
+2. ~~Implement validation and focused tests against the agreed rules and API language list.~~ Done.
+3. ~~Implement service coordination and query projections without exposing hidden expected outputs.~~ Done.
+4. ~~Add tests for authorized grading retrieval, student-safe responses, archive handling and storage error mapping.~~ Done; access control for grading retrieval is still to be agreed and built with the HTTP endpoints.
 5. Confirm Group 6's permanent-deletion policy before exposing any permanent-delete operation.
 6. Verify frontend, assessment and submission integration, then request the required Group 5 partner review before merging.
 

@@ -2,7 +2,7 @@
 
 **Owner:** Liang Bohao  
 **Used by:** `question_service.py` (Keertti), `question_queries.py` (Sanchay)  
-**Status:** Storage and validation implemented. Validation interface: see [`question_validation.py`](#question_validationpy) at the end of this file.
+**Status:** Storage, validation, service and queries implemented. See [`question_validation.py`](#question_validationpy), [`question_service.py`](#question_servicepy) and [`question_queries.py`](#question_queriespy) at the end of this file.
 
 This module saves and loads questions and test cases in SQLite (schema: README Section 7). It **does not validate input**. Run validation first. Storage passes values such as `language="Python3"` or `sort_order=-1` straight to the database. It rejects only what the database rejects: `None` in a required field, or a test case for a question that doesn't exist.
 
@@ -66,16 +66,18 @@ storage = QuestionStorage(":memory:")    # in-memory, for tests
 
 Test-case lists are always ordered by `sort_order`, then `id`.
 
+Test-case IDs are AUTOINCREMENT: the ID of a deleted test case is never given out again, so test cases created by `update_question(..., test_cases=[...])` always get new IDs. This holds for databases created with the current schema; SQLite cannot add AUTOINCREMENT to an existing table, so an older database file must be recreated to get it.
+
 ## Errors
 
-All errors are subclasses of `StorageError`. Raw `sqlite3` errors never reach callers.
+All errors are subclasses of `StorageError`. Raw `sqlite3` errors never reach callers, and neither do `OverflowError` (an integer too large for SQLite, e.g. `max_mark=2**63`) or `UnicodeEncodeError` (text SQLite cannot store, e.g. a lone surrogate): both become `StorageError`.
 
 | Exception | When | Suggested HTTP |
 |---|---|---|
 | `QuestionNotFoundError` (`.question_id`) | Question ID does not exist | 404 |
 | `TestCaseNotFoundError` (`.test_case_id`) | Test-case ID does not exist | 404 |
 | `NotFoundError` | Base of the two above, so `except NotFoundError` catches both | 404 |
-| `StorageError` | Any other DB failure: file can't be opened, corrupt DB, a required field is `None`/missing, a foreign-key violation. The original `sqlite3` error is in `.__cause__` | 500 (or 400 if validation was skipped) |
+| `StorageError` | Any other DB failure: file can't be opened, corrupt DB, a required field is `None`/missing, a foreign-key violation, an integer too large for SQLite, text that cannot be encoded. The original exception is in `.__cause__` | 500 (or 400 if validation was skipped) |
 
 Catch `NotFoundError` **before** `StorageError`.
 
@@ -166,3 +168,61 @@ except ValidationError as exc:
 ```
 
 Messages: `is required`, `must be a string`, `must not be empty`, `must be one of: ...`, `must be a positive integer`, `must be a boolean`, `must be a list`, `must contain at least one test case`, `must be an object`, `must contain at least one of: ...`.
+
+---
+
+## `question_service.py`
+
+**Owner:** Keertti. Validates input, then calls storage. Each function takes an optional `storage: QuestionStorage` (default: a new `QuestionStorage()`).
+
+| Function | Returns |
+|---|---|
+| `create_question(data)` | Question dict **with** `test_cases`. `data` must pass `validate_question`; unknown fields are ignored |
+| `update_question(question_id, data)` | Updated question dict (no `test_cases`). `data` must pass `validate_question_update`; a `test_cases` list replaces all test cases in the same transaction |
+| `archive_question(question_id)` | Question dict with `is_archived=True` |
+| `unarchive_question(question_id)` | Question dict with `is_archived=False` |
+
+**Errors:**
+
+| Exception | When | Suggested HTTP |
+|---|---|---|
+| `ValidationError` | Invalid `data`, or `question_id` is not a positive integer | 400 |
+| `QuestionServiceNotFoundError` | Question ID does not exist | 404 |
+| `QuestionServiceDatabaseError` | Any `StorageError`, e.g. a `max_mark` that passes validation but is too large for SQLite (`2**63`) | 500 |
+
+Both service errors subclass `QuestionServiceError`; the storage error is in `.__cause__`.
+
+---
+
+## `question_queries.py`
+
+**Owner:** Sanchay. Read-only views. Each function takes an optional `storage: QuestionStorage`. Storage errors (`QuestionNotFoundError`, `StorageError`) pass through unchanged.
+
+| Function | Returns |
+|---|---|
+| `list_questions(include_archived=False)` | `list[question dict]` without test cases, each with `test_case_count` |
+| `get_question_for_student(question_id)` | Question dict with visible `test_cases` and `hidden_test_count` |
+| `get_question_for_lecturer(question_id)` | Question dict with **all** `test_cases`, hidden ones included |
+| `get_grading(question_id)` | `{"question_id", "language", "max_mark", "test_cases"}` with **all** test cases (for Group 5) |
+
+**`test_case_count`** (`list_questions`): number of test cases of the question, **hidden ones included**. `0` if it has none.
+
+**Student view** (`get_question_for_student`):
+
+```python
+{
+    "id": 1,
+    "title": "Add Two Numbers",
+    # ... other question fields ...
+    "test_cases": [            # visible test cases only, in full
+        {"id": 10, "question_id": 1, "stdin": "5 10\n",
+         "expected_stdout": "15\n", "is_hidden": False, "sort_order": 1},
+    ],
+    "hidden_test_count": 1,    # number of hidden test cases; 0 if none
+}
+```
+
+- Visible test cases keep `expected_stdout`, so students can check their output against them.
+- Hidden test cases are removed **completely**: no ID, input or expected output appears anywhere in the response. Only their number is given.
+- This is the only function whose result may be returned to students. Do not return `get_question_for_lecturer` or `get_grading` results to students.
+

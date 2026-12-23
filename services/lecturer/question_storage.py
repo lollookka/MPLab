@@ -14,6 +14,12 @@ Questions(id, title, description, language, max_mark, is_archived,
 Test_Cases(id, question_id -> Questions.id, stdin, expected_stdout,
            is_hidden, sort_order)
 
+Both ``id`` columns are AUTOINCREMENT, so the ID of a deleted question or
+test case is never given out again (e.g. after ``update_question`` replaces
+all test cases, the new ones get new IDs). This applies to databases created
+with this schema; SQLite cannot add AUTOINCREMENT to an existing table, so an
+older database file keeps reusing test-case IDs until it is recreated.
+
 Databases created before ``is_archived`` existed are migrated automatically
 when a QuestionStorage is created (see ``_migrate``): the column is added,
 every existing question becomes active (``is_archived = False``), and
@@ -114,7 +120,7 @@ CREATE TABLE IF NOT EXISTS Questions (
 );
 
 CREATE TABLE IF NOT EXISTS Test_Cases (
-    id              INTEGER PRIMARY KEY,
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
     question_id     INTEGER NOT NULL
                     REFERENCES Questions(id) ON DELETE {_TEST_CASES_FK_ON_DELETE},
     stdin           TEXT NOT NULL,
@@ -235,8 +241,11 @@ class QuestionStorage:
         """Yield a connection inside a transaction.
 
         Commits on success, rolls back on any exception, and converts
-        sqlite3 errors into StorageError. Our own StorageError subclasses
-        (e.g. QuestionNotFoundError) pass through unchanged.
+        sqlite3 errors into StorageError. So are OverflowError (an integer
+        too large for SQLite, e.g. ``max_mark=2**63``) and UnicodeEncodeError
+        (text SQLite cannot store, e.g. a lone surrogate such as "\\ud800").
+        Our own StorageError subclasses (e.g. QuestionNotFoundError) pass
+        through unchanged.
         """
         conn = None
         try:
@@ -248,7 +257,7 @@ class QuestionStorage:
                 conn = self._open()
             with conn:  # commit / rollback
                 yield conn
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OverflowError, UnicodeEncodeError) as exc:
             raise StorageError(f"Database error: {exc}") from exc
         finally:
             if conn is not None and conn is not self._memory_conn:
