@@ -2,7 +2,9 @@
 
 Maintained by Group 1 (Shared API specification and integration standards).
 
-**Version:** 1.1 (30 November 2026)
+**Version:** 1.2 (25 December 2026)
+
+**Changes in v1.2:** added Section 8 (shared database). Sections 1 to 7 are unchanged.
 
 **Changes in v1.1:** added Section 6 (language list endpoint), Section 7 (module contract) and partner groups for pull request approval (Section 5.4). Sections 1 to 4 are unchanged and frozen.
 
@@ -222,3 +224,14 @@ This section is the official version of the module contract. The controller READ
 printf '%s' '{"language":"c","source_code":"int main(){return 0;}","stdin":""}' | languages/c/execute
 curl -s localhost:8000/api/languages   # your language should show "available": true
 ```
+
+## 8. Shared Database
+
+Agreed by the group leaders on 25 December 2026. MPLab keeps all stored data in **one shared SQLite database file**, and each group owns its own tables inside it. The controller and the language modules are stateless and do not use the database.
+
+1. **One file:** every service opens the file named by the `MPLAB_DB` environment variable. Group 10 creates the file and sets `MPLAB_DB` when deploying to the VM. For local development a service may fall back to a default path. Database files are never committed (`*.db` is in `.gitignore`).
+2. **Own tables only:** each group creates, changes and writes only its own tables. Each group lists its tables and their columns in its own README, so other groups know which names are taken.
+3. **Other groups' data:** get it through the owning group's API. Reading another group's tables directly is allowed only if the owning group agrees, and both groups note it in their READMEs. Never write to another group's tables.
+4. **Setting up tables:** create tables with `CREATE TABLE IF NOT EXISTS`, or provide an init script, so setup can run again safely on a fresh VM. Group 10 runs each group's setup when deploying.
+5. **Sharing the file safely:** SQLite allows one writer at a time, so set a busy timeout (for example 10 seconds) so a service waits for a lock instead of failing, and keep write transactions short.
+6. **Changing your tables:** a change that other groups depend on, such as renaming or removing a column they read, needs a PR approved by those groups.
