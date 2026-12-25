@@ -96,7 +96,7 @@ SNIPPETS = {
         "stdin": 'main = getLine >>= putStr',
         "compile_error": "main = (",
         "runtime_error": 'main = error "boom"',
-        "timeout": "main = let go n = n `seq` go (n + 1 :: Int) in print (go 0)",
+        "timeout": "main :: IO ()\nmain = let go :: Int -> Int; go n = n `seq` go (n + 1) in print (go 0)\n",
         "output_cap": 'main = putStr (replicate 72000 \'a\')',
     },
     "prolog": {
