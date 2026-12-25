@@ -155,7 +155,9 @@ reports `exit_code = 128 + signal` (DESIGN.md §9: SIGSEGV → 139,
 SIGABRT → 134) with a `killed by signal SIGxxx` line appended to stderr; a
 run timeout reports `exit_code = null` and `execution_time_ms = 5000`
 (10 s compile, 5 s run limits per API_SPEC §4). stdout and stderr are
-truncated to 64 KB and decoded as UTF-8 with errors replaced. A malformed
+truncated to 64 KB, never in the middle of a character, and decoded as UTF-8
+with errors replaced. Output past the limit is dropped as it arrives, so it
+never fills the server's memory. A malformed
 request envelope (bad JSON, wrong types, missing `language`/`source_code`)
 gets `internal_error`; a missing `stdin` defaults to `""`.
 
@@ -167,7 +169,7 @@ removed afterwards) and runs both steps in throwaway `gcc:13` containers named
 - `--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --ulimit core=0`
 - `--cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)"`
 - Compile step mounts `/code` read-write with `timeout --kill-after=1 10` (`g++ main.cpp -o prog`); non-zero exit or timeout maps to `compile_error`.
-- Run step mounts `/code` read-only (`:ro`) with `timeout --kill-after=1 5` (`./prog`); exit `124` maps to `timeout`, `137` (OOM/`SIGKILL`) and other non-zero exits map to `runtime_error` (preserving `128 + signal` and appending `killed by signal SIGxxx`).
+- Run step mounts `/code` read-only (`:ro`) with `timeout --kill-after=1 5` (`./prog`); exit `124`, or `137` when the program ignored `SIGTERM`, maps to `timeout` only if the time limit was really reached; every other non-zero exit, including `137` from running out of memory, maps to `runtime_error` (preserving `128 + signal` and appending `killed by signal SIGxxx`).
 - On a host-side timeout, the executor also runs `docker kill <name>` so no container is left running (controller/DESIGN.md §5.4 and §7).
 - Note on timing: `execution_time_ms` includes container start-up overhead (typically about 0.3–1 s).
 
@@ -185,6 +187,8 @@ git add --chmod=+x languages/cpp/execute
 python3 -m unittest discover -s languages/cpp/tests -v
 ```
 
+`test_cpp_module.py` covers the normal cases and `test_edge_cases.py` covers
+infinite loops, huge output, missing input, crashes and slow compiles.
 Contract and mocked Docker unit tests always run; end-to-end tests skip
 automatically with a clear message when Docker or `gcc:13` is unavailable.
 

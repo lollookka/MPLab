@@ -7,6 +7,7 @@ unavailable. Run from the repo root:
     python3 -m unittest discover -s languages/cpp/tests -v
 """
 
+import io
 import json
 import os
 import shutil
@@ -81,15 +82,10 @@ def _fake_proc(returncode=0, stdout=b"", stderr=b"", timeout_once=False):
     proc = MagicMock()
     proc.returncode = returncode
     proc.stdin = MagicMock()
-    proc.stdout = MagicMock()
-    proc.stderr = MagicMock()
+    proc.stdout = io.BytesIO(stdout)
+    proc.stderr = io.BytesIO(stderr)
     if timeout_once:
-        proc.communicate.side_effect = [
-            subprocess.TimeoutExpired(cmd="docker", timeout=1),
-            (stdout, stderr),
-        ]
-    else:
-        proc.communicate.return_value = (stdout, stderr)
+        proc.wait.side_effect = [subprocess.TimeoutExpired(cmd="docker", timeout=1), None]
     return proc
 
 
@@ -157,7 +153,7 @@ class DockerUnitTests(unittest.TestCase):
     def test_run_exit_code_mappings(self):
         cases = [
             (0, b"ok", b"", "success", 0, None),
-            (124, b"partial", b"", "timeout", None, None),
+            (124, b"", b"", "runtime_error", 124, None),  # ended at once, so not a timeout
             (137, b"", b"", "runtime_error", 137, "killed by signal SIGKILL"),
             (139, b"", b"", "runtime_error", 139, "killed by signal SIGSEGV"),
             (134, b"", b"terminate called", "runtime_error", 134, "killed by signal SIGABRT"),
@@ -170,12 +166,45 @@ class DockerUnitTests(unittest.TestCase):
                     r = executor.execute({"language": "cpp", "source_code": HELLO_SOURCE})
                 self.assertEqual(r["status"], status)
                 self.assertEqual(r["exit_code"], exp_code)
-                if status == "timeout":
-                    self.assertEqual(r["execution_time_ms"], 5000)
                 if sig_line:
                     self.assertIn(sig_line, r["stderr"])
                 else:
                     self.assertNotIn("killed by signal", r["stderr"])
+
+    def test_run_limit_needs_both_the_exit_code_and_the_time(self):
+        cases = [
+            (124, 5200, "timeout"),  # stopped by SIGTERM
+            (124, 4900, "runtime_error"),  # the program returned 124 itself
+            (137, 6200, "timeout"),  # ignored SIGTERM, stopped by SIGKILL
+            (137, 5200, "runtime_error"),  # out of memory
+        ]
+        for code, elapsed_ms, status in cases:
+            with self.subTest(code=code, elapsed_ms=elapsed_ms):
+                result = (False, code, b"partial", b"", elapsed_ms)
+                with patch("executor._run_container", return_value=result):
+                    r = executor._run("/tmp/work", "")
+                self.assertEqual(r["status"], status)
+                self.assertEqual(r["stdout"], "partial")
+                if status == "timeout":
+                    self.assertEqual((r["exit_code"], r["execution_time_ms"]), (None, 5000))
+                else:
+                    self.assertEqual((r["exit_code"], r["execution_time_ms"]), (code, elapsed_ms))
+
+    def test_output_is_cut_between_characters(self):
+        limit = executor.OUTPUT_LIMIT_BYTES
+        for char in ("a", "\u00e9", "\u20ac", "\U0001f600"):  # 1 to 4 bytes each
+            for shift in range(4):
+                with self.subTest(char=char, shift=shift):
+                    text = executor._clip(b"x" * shift + (char * limit).encode("utf-8"))
+                    size = len(text.encode("utf-8"))
+                    self.assertLessEqual(size, limit)
+                    self.assertGreater(size, limit - 4)
+                    self.assertNotIn("\ufffd", text)
+
+    def test_invalid_utf8_stays_in_the_limit(self):
+        self.assertEqual(executor._clip(b"ok\xff"), "ok\ufffd")
+        text = executor._clip(b"\xff" * executor.OUTPUT_LIMIT_BYTES)
+        self.assertLessEqual(len(text.encode("utf-8")), executor.OUTPUT_LIMIT_BYTES)
 
     def test_host_timeout_kills_run_container(self):
         procs = [_fake_proc(0), _fake_proc(None, b"partial", b"", timeout_once=True)]
