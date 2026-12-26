@@ -246,9 +246,9 @@ Every backend service runs on the VM, listens on **127.0.0.1 only**, and is reac
 |---|---|---|---|---|
 | Execution controller | 2 | 8000 | `MPLAB_PORT` | `/api/` (every path not listed below) |
 | Question service | 4 | 8002 | `MPLAB_LECTURER_PORT` | `/api/questions` (`/api/questions/{id}/grading` is blocked from outside) |
-| Assessment service | 5 | 8003 | `MPLAB_ASSESSMENT_PORT` | None, called only by Group 6 |
+| Assessment service | 5 | 8001 | `MPLAB_ASSESSMENT_PORT` | None, called only by Group 6 |
 | Submissions service | 6 | 8004 | `MPLAB_SUBMISSIONS_PORT` | `/api/submissions` |
 
 1. **Defaults:** each service uses the port above unless its port setting says otherwise, so a fresh clone works without extra configuration.
-2. **Calling another service:** read its base URL from an environment variable with the port above as the default, for example `MPLAB_CONTROLLER_URL` (`http://127.0.0.1:8000`), `MPLAB_LECTURER_URL` (`http://127.0.0.1:8002`) and `MPLAB_ASSESSMENT_URL` (`http://127.0.0.1:8003`).
-3. **New services:** a group that adds a service takes the next free port from 8005 upwards and adds a row to this table through a pull request.
+2. **Calling another service:** read its base URL from an environment variable with the port above as the default, for example `MPLAB_CONTROLLER_URL` (`http://127.0.0.1:8000`), `MPLAB_LECTURER_URL` (`http://127.0.0.1:8002`) and `MPLAB_ASSESSMENT_URL` (`http://127.0.0.1:8001`).
+3. **New services:** a group that adds a service takes a free port (8003, or 8005 upwards) and adds a row to this table through a pull request.
