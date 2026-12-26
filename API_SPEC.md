@@ -2,7 +2,9 @@
 
 Maintained by Group 1 (Shared API specification and integration standards).
 
-**Version:** 1.2 (25 December 2026)
+**Version:** 1.3 (27 December 2026)
+
+**Changes in v1.3:** added Section 9 (service ports), and WAL mode and the minimum busy timeout to Section 8 rule 5. Sections 1 to 7 are unchanged.
 
 **Changes in v1.2:** added Section 8 (shared database). Sections 1 to 7 are unchanged.
 
@@ -233,5 +235,20 @@ Agreed by the group leaders on 25 December 2026. MPLab keeps all stored data in 
 2. **Own tables only:** each group creates, changes and writes only its own tables. Each group lists its tables and their columns in its own README, so other groups know which names are taken.
 3. **Other groups' data:** get it through the owning group's API. Reading another group's tables directly is allowed only if the owning group agrees, and both groups note it in their READMEs. Never write to another group's tables.
 4. **Setting up tables:** create tables with `CREATE TABLE IF NOT EXISTS`, or provide an init script, so setup can run again safely on a fresh VM. Group 10 runs each group's setup when deploying.
-5. **Sharing the file safely:** SQLite allows one writer at a time, so set a busy timeout (for example 10 seconds) so a service waits for a lock instead of failing, and keep write transactions short.
+5. **Sharing the file safely:** SQLite allows one writer at a time, so set a busy timeout of at least 5 seconds (Python's `sqlite3` default) so a service waits for a lock instead of failing, and keep write transactions short. Turn on WAL mode (`PRAGMA journal_mode=WAL`) so other services can keep reading while one service writes.
 6. **Changing your tables:** a change that other groups depend on, such as renaming or removing a column they read, needs a PR approved by those groups.
+
+## 9. Service Ports
+
+Every backend service runs on the VM, listens on **127.0.0.1 only**, and is reached from outside only through nginx. Services call each other directly on `http://127.0.0.1:<port>`.
+
+| Service | Group | Port | Port setting | nginx route |
+|---|---|---|---|---|
+| Execution controller | 2 | 8000 | `MPLAB_PORT` | `/api/` (every path not listed below) |
+| Question service | 4 | 8002 | `MPLAB_LECTURER_PORT` | `/api/questions` (`/api/questions/{id}/grading` is blocked from outside) |
+| Assessment service | 5 | 8001 | `MPLAB_ASSESSMENT_PORT` | None, called only by Group 6 |
+| Submissions service | 6 | 8004 | `MPLAB_SUBMISSIONS_PORT` | `/api/submissions` |
+
+1. **Defaults:** each service uses the port above unless its port setting says otherwise, so a fresh clone works without extra configuration.
+2. **Calling another service:** read its base URL from an environment variable with the port above as the default, for example `MPLAB_CONTROLLER_URL` (`http://127.0.0.1:8000`), `MPLAB_LECTURER_URL` (`http://127.0.0.1:8002`) and `MPLAB_ASSESSMENT_URL` (`http://127.0.0.1:8001`).
+3. **New services:** a group that adds a service takes a free port (8003, or 8005 upwards) and adds a row to this table through a pull request.
