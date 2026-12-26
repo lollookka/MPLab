@@ -2,7 +2,7 @@
 
 **Owner:** Group 6 (Backend: Members 4 & 5)  
 **PR Partner:** Group 3 ([API_SPEC.md](../../API_SPEC.md) §5.4)  
-**Development Branch:** `group6/submissions-backend`
+**Development Branch:** `group6/submissions-service`
 
 Stores student exercise submissions, calls Group 5's automated assessment service (`POST /api/assess`), persists per-test-case execution results, and provides the REST API for the student (`#/exercises`) and lecturer (`#/lecturer`) views in `frontend/`.
 
@@ -116,7 +116,9 @@ Hidden test cases (`visible_to_student: false`) omit `stdin`, `expected_stdout`,
 - **Single required language:** Each question requires one of the 10 lowercase language values in `API_SPEC.md` §4 (`"any"` is not supported in v1).
 - **Dynamic `max_mark`:** Scores are computed by Group 5 as `(passed / total) * max_mark` rounded to 2 decimal places (for example, `6.67 / 10`). `score` serves as the suggested mark; `mark` stores the lecturer's final mark validated against `0 <= mark <= max_mark`.
 - **Compile errors:** Group 5 stops on the first `compile_error` and returns `overall_status = "compile_error"`, `score = 0`, and `compile_stderr`. On `runtime_error` or `timeout`, Group 5 marks that test failed and continues running the remaining test cases.
-- **Hidden test masking:** Full per-test details are persisted in `submission_results` so lecturers can inspect hidden tests immediately without re-running them. Student endpoints (`POST /api/submissions` and `GET /api/submissions/{id}` without `?role=lecturer`) strip `stdin`, `expected_stdout`, and `actual_stdout` whenever `visible_to_student` is `false`.
+- **Hidden test masking:** Full per-test details are persisted in `submission_results` so lecturers can inspect hidden tests immediately without re-running them. Student endpoints (`POST /api/submissions` and `GET /api/submissions/{id}` without `?role=lecturer`) strip `stdin`, `expected_stdout`, `actual_stdout`, and `stderr` whenever `visible_to_student` is `false` (only the generic `message` stays).
+- **Unknown / archived questions:** `POST /api/submissions` checks the shared `Questions` table (`MPLAB_DB`) before saving anything. An unknown `question_id` returns `404` (`not_found`); an archived question (`is_archived = 1`) returns `409` (`error`) per Group 4's `services/lecturer/INTERFACE.md`; a `language` that differs from the question's language returns `400`.
+- **Feedback validation:** `PATCH /api/submissions/{id}/feedback` requires `0 <= mark <= max_mark`. `submissions.max_mark` is copied from the question when the submission is created and refreshed by Group 5's result. If it is still `NULL`, the question's `max_mark` is used; if that is also unknown, the request is rejected with `400`.
 - **No authentication:** Per `controller/DESIGN.md` §2, login is out of scope; `student_id` is supplied by the frontend (stored in `localStorage`).
 
 ## 5. Planned Layout & Workflow
@@ -133,6 +135,6 @@ services/submissions/
 
 ### Pull Request Rules (`API_SPEC.md` §5.3–5.4)
 
-- Develop on `group6/submissions-backend` (never push directly to `main`).
+- Develop on `group6/submissions-service` (never push directly to `main`).
 - Prefix PR titles with `G6:` (e.g., `G6: Add submissions schema and API spec`).
 - Tag **Group 3** to review and approve PRs modifying `services/submissions/`.
