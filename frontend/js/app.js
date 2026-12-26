@@ -1,24 +1,37 @@
 // Entry point of the shared MPLab web interface.
-import { registerView, startRouter } from "./router.js";
+import { registerView, startRouter, navigate } from "./router.js";
 import { renderPlayground } from "./views/playground.js";
-import { placeholderViews } from "./views/placeholders.js";
+import { renderApiCheck } from "./views/api-check.js";
+import { renderUiKit } from "./views/ui-kit.js";
 import { compareView } from "./views/compare.js";
+import { loadExternalPages } from "./pages.js";
 import { health } from "./api.js";
 import { config } from "./config.js";
 import { store } from "./dom.js";
 
 registerView({ id: "playground", title: "Playground", owner: "Group 3", render: renderPlayground });
-placeholderViews.forEach(registerView);
+
+// Dev tools. Not in the menu; open by URL (#/api-check, #/ui-kit).
+registerView({ id: "api-check", title: "API check", owner: "Group 3", nav: false, render: renderApiCheck });
+registerView({ id: "ui-kit", title: "UI kit", owner: "Group 3", nav: false, render: renderUiKit });
+
+// Exercises and Lecturer pages (backed by Groups 4-6 endpoints, demo fallback until live).
+loadExternalPages(registerView);
+
+// Group 9's Language Comparison view.
 registerView(compareView);
 
 // Expose the registry so other groups can add pages from their own script files without editing app.js.
-window.MPLab = { registerView, config };
+window.MPLab = { registerView, navigate, config };
 
 startRouter({
   nav: document.getElementById("nav"),
   container: document.getElementById("view"),
   fallback: "playground",
 });
+
+const buildTag = document.getElementById("build-tag");
+if (buildTag && config.buildTag) buildTag.textContent = config.buildTag;
 
 // ---- theme toggle -------------------------------------------------------------------------------
 document.getElementById("theme-toggle").addEventListener("click", () => {
@@ -46,5 +59,5 @@ pollHealth();
 setInterval(pollHealth, config.healthPollMs);
 
 if (!window.CodeMirror) {
-  console.warn("CodeMirror did not load (offline?). Using the plain-text editor fallback.");
+  console.warn("CodeMirror did not load. Using the plain-text editor fallback.");
 }

@@ -1,12 +1,11 @@
-// Runtime configuration for the MPLab web interface.
-// On the faculty VM the reverse proxy serves the UI and the API from the same origin, so "/api" works.
-// For local development against another host, set window.MPLAB_API_BASE before app.js loads,
-// or open the page with ?api=http://127.0.0.1:8080/api
+// Runtime settings. API address: ?api=... in the URL wins, then env.js, otherwise "/api".
 const params = new URLSearchParams(location.search);
+const env = window.MPLAB_ENV || {};
 
 export const config = {
-  apiBase: (params.get("api") || window.MPLAB_API_BASE || "/api").replace(/\/$/, ""),
-  requestTimeoutMs: 65000,
+  apiBase: (params.get("api") || env.apiBase || window.MPLAB_API_BASE || "/api").replace(/\/$/, ""),
+  buildTag: env.buildTag || "dev build",
+  requestTimeoutMs: env.requestTimeoutMs || 70000,
   healthPollMs: 15000,
   maxSourceBytes: 64 * 1024,
 };
