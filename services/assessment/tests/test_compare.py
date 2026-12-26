@@ -12,3 +12,12 @@ def test_outputs_match_after_normalization():
 
 def test_outputs_do_not_trim_whitespace():
     assert not outputs_match("hi \n", "hi\n")
+
+
+def test_trailing_newline_on_actual_only():
+    assert outputs_match("15\n", "15")
+    assert outputs_match("15\n\n", "15")
+
+
+def test_trailing_newline_on_expected_only():
+    assert outputs_match("15", "15\n")

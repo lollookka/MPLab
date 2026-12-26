@@ -8,5 +8,14 @@ def normalize_output(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _strip_trailing_newlines(text: str) -> str:
+    """Ignore trailing newlines (e.g. print() adds ``\\n``; lecturer may omit it)."""
+    while text.endswith("\n"):
+        text = text[:-1]
+    return text
+
+
 def outputs_match(actual_stdout: str, expected_stdout: str) -> bool:
-    return normalize_output(actual_stdout) == normalize_output(expected_stdout)
+    actual = _strip_trailing_newlines(normalize_output(actual_stdout))
+    expected = _strip_trailing_newlines(normalize_output(expected_stdout))
+    return actual == expected
