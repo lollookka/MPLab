@@ -44,4 +44,6 @@ Thumbs.db
 
 # Local SQLite database files (see question_storage.DEFAULT_DB_PATH)
 *.db
+*.db-wal
+*.db-shm
 .pytest_cache/
