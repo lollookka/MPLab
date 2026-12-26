@@ -3,10 +3,6 @@
 // Contract (controller/README.md, DESIGN.md §5.4): one JSON request arrives on
 // stdin, one API_SPEC §2 JSON response goes to stdout, then exit code 0.
 // Our own debug messages go to stderr (the controller logs them).
-//
-// NOTE: this version compiles and runs directly on the host. Before merging,
-// both steps must move into the Docker sandbox (256 MB, no network,
-// container names starting with "mplab-"), like Group 7's Ruby module.
 package main
 
 import (
@@ -37,8 +33,9 @@ type Response struct {
 	ExecutionTimeMs *int64 `json:"execution_time_ms"` // null when the program never ran
 }
 
-// API_SPEC §4 limits.
+// API_SPEC §4 limits and sandbox settings.
 const (
+	dockerImage    = "mplab-go"
 	compileTimeout = 10 * time.Second
 	runTimeout     = 5 * time.Second
 	maxOutputBytes = 64 * 1024
@@ -62,44 +59,72 @@ func Execute(req Request) Response {
 		return Response{Status: "unsupported_language", Stderr: "this module only runs Go"}
 	}
 
-	// 1. Unique temp folder, so many copies can run at once. Removed afterwards.
+	// 1. Unique temp folder mounted into the container at /work.
 	dir, err := os.MkdirTemp("", "mplab-go-*")
 	if err != nil {
 		return internalError(err.Error())
 	}
 	defer os.RemoveAll(dir)
-	src, bin := filepath.Join(dir, "main.go"), filepath.Join(dir, "prog")
-	if err := os.WriteFile(src, []byte(req.SourceCode), 0o600); err != nil {
+	_ = os.Chmod(dir, 0o777) // allow non-root sandbox user in container to write /work/prog
+
+	src := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(src, []byte(req.SourceCode), 0o644); err != nil {
 		return internalError(err.Error())
 	}
 
-	// 2. Compile (limit 10 s). Over the limit counts as compile_error (API_SPEC §4).
+	id := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+
+	// 2. Compile inside Docker (limit 10 s). Over the limit counts as compile_error.
+	buildName := "mplab-go-build-" + id
 	cctx, cancel := context.WithTimeout(context.Background(), compileTimeout)
 	defer cancel()
-	build := exec.CommandContext(cctx, "go", "build", "-o", bin, src)
-	build.Dir = dir
+
+	build := exec.CommandContext(cctx, "docker", "run", "--rm",
+		"--name", buildName,
+		"--memory=256m",
+		"--memory-swap=256m",
+		"--cpus=1",
+		"--network=none",
+		"-v", dir+":/work",
+		"-w", "/work",
+		"--entrypoint", "go",
+		dockerImage,
+		"build", "-o", "/work/prog", "/work/main.go",
+	)
 	var buildOut bytes.Buffer
 	build.Stdout, build.Stderr = &buildOut, &buildOut
 	if err := build.Run(); err != nil {
-		msg := buildOut.String()
 		if cctx.Err() == context.DeadlineExceeded {
-			msg = "compilation took longer than 10 seconds"
+			_ = exec.Command("docker", "rm", "-f", buildName).Run()
+			return Response{Status: "compile_error", Stderr: "compilation took longer than 10 seconds"}
 		}
 		var ee *exec.ExitError
-		if !errors.As(err, &ee) && cctx.Err() == nil {
-			return internalError("could not start the Go compiler: " + err.Error())
+		if !errors.As(err, &ee) {
+			return internalError("could not start Docker for compilation: " + err.Error())
 		}
-		return Response{Status: "compile_error", Stderr: msg}
+		return Response{Status: "compile_error", Stderr: buildOut.String()}
 	}
 
-	// 3. Run (limit 5 s) with the given stdin; cut output at 64 KB.
+	// 3. Run inside Docker (limit 5 s) with the given stdin; cut output at 64 KB.
+	runName := "mplab-go-run-" + id
 	rctx, cancel2 := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel2()
-	run := exec.CommandContext(rctx, bin)
-	run.Dir = dir
+
+	run := exec.CommandContext(rctx, "docker", "run", "--rm", "-i",
+		"--name", runName,
+		"--memory=256m",
+		"--memory-swap=256m",
+		"--cpus=1",
+		"--network=none",
+		"-v", dir+":/work",
+		"-w", "/work",
+		"--entrypoint", "/work/prog",
+		dockerImage,
+	)
 	run.Stdin = bytes.NewBufferString(req.Stdin)
 	stdout, stderr := &limitedBuffer{max: maxOutputBytes}, &limitedBuffer{max: maxOutputBytes}
 	run.Stdout, run.Stderr = stdout, stderr
+
 	start := time.Now()
 	err = run.Run()
 	elapsed := time.Since(start).Milliseconds()
@@ -108,6 +133,7 @@ func Execute(req Request) Response {
 	resp := Response{Stdout: stdout.String(), Stderr: stderr.String()}
 	switch {
 	case rctx.Err() == context.DeadlineExceeded:
+		_ = exec.Command("docker", "rm", "-f", runName).Run()
 		limit := runTimeout.Milliseconds()
 		resp.Status, resp.ExecutionTimeMs = "timeout", &limit // exit_code stays null
 	case err != nil:
