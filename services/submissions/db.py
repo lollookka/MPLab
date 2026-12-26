@@ -138,6 +138,25 @@ def mask_result(result: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in result.items() if k not in _HIDDEN_FIELDS}
 
 
+def _result_status(item: Any) -> Any:
+    if not isinstance(item, dict):
+        return None
+    return item.get("execute_status", item.get("status"))
+
+
+def _all_compile_errors(results: list[Any]) -> bool:
+    """True if there is at least one result and all of them are compile errors."""
+    return bool(results) and all(_result_status(r) == "compile_error" for r in results)
+
+
+def _first_stderr(results: list[Any]) -> Optional[str]:
+    """First non-empty ``stderr`` found in the results, else None."""
+    for item in results:
+        if isinstance(item, dict) and isinstance(item.get("stderr"), str) and item["stderr"]:
+            return item["stderr"]
+    return None
+
+
 def _resolve_db_path(db_path: Optional[str]) -> str:
     return db_path or os.environ.get(DB_PATH_ENV_VAR) or DEFAULT_DB_PATH
 
@@ -272,20 +291,32 @@ class SubmissionStore:
         """Store Group 5's result and replace all per-test rows.
 
         Also used for "Run tests again". Accepted keys (Group 6 contract):
-        ``overall_status`` ('graded' default, or 'compile_error'), ``passed``,
+        ``overall_status`` ('graded' or 'compile_error'), ``passed``,
         ``total``, ``max_mark``, ``score``, ``compile_stderr``, ``graded_at``
         and ``results`` (list). For each result, ``status`` is accepted as an
         alias of ``execute_status`` and ``is_hidden`` as the inverse of
         ``visible_to_student``, matching Group 5's current output.
+
+        Group 5 does not return ``overall_status`` / ``compile_stderr`` yet.
+        When ``overall_status`` is missing it is inferred: 'compile_error' if
+        there is at least one result and every result's status is
+        'compile_error', otherwise 'graded'. For a compile error with no
+        ``compile_stderr``, the first non-empty result ``stderr`` is used.
+        An explicit ``overall_status`` always wins.
         """
         if not isinstance(assessment, dict):
             raise ValidationError("assessment must be an object")
-        overall = assessment.get("overall_status", "graded")
-        if overall not in ("graded", "compile_error"):
-            raise ValidationError("overall_status must be 'graded' or 'compile_error'")
         results = assessment.get("results", [])
         if not isinstance(results, list):
             raise ValidationError("results must be a list")
+        overall = assessment.get("overall_status")
+        if overall is None:
+            overall = "compile_error" if _all_compile_errors(results) else "graded"
+        if overall not in ("graded", "compile_error"):
+            raise ValidationError("overall_status must be 'graded' or 'compile_error'")
+        compile_stderr = assessment.get("compile_stderr")
+        if compile_stderr is None and overall == "compile_error":
+            compile_stderr = _first_stderr(results)
         for key in ("passed", "total", "max_mark"):
             value = assessment.get(key)
             if value is not None and not _is_int(value):
@@ -329,7 +360,7 @@ class SubmissionStore:
                     (
                         overall, assessment.get("passed"), assessment.get("total"),
                         assessment.get("max_mark"), score,
-                        assessment.get("compile_stderr"),
+                        compile_stderr,
                         assessment.get("graded_at") or _now(), submission_id,
                     ),
                 )

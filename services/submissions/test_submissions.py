@@ -203,6 +203,49 @@ class AssessmentTests(SubmissionTestCase):
         self.assertEqual(saved["overall_status"], "compile_error")
         self.assertEqual(saved["compile_stderr"], "syntax error")
 
+    def test_compile_error_is_inferred_from_group5_output(self):
+        # Group 5 sends no overall_status / compile_stderr: infer both.
+        sub = self.make()
+        saved = self.store.save_assessment(sub["id"], {
+            "passed": 0, "total": 2, "max_mark": 10, "score": 0.0,
+            "results": [
+                {"test_case_id": 1, "passed": False, "is_hidden": False,
+                 "status": "compile_error", "stderr": "main.go:3: syntax error"},
+                {"test_case_id": 2, "passed": False, "is_hidden": True,
+                 "status": "compile_error"},
+            ],
+        })
+        self.assertEqual(saved["overall_status"], "compile_error")
+        self.assertEqual(saved["compile_stderr"], "main.go:3: syntax error")
+        self.assertEqual(
+            [s["id"] for s in self.store.list_submissions(status="compile_error")],
+            [sub["id"]],
+        )
+
+    def test_mixed_results_are_not_inferred_as_compile_error(self):
+        sub = self.make()
+        saved = self.store.save_assessment(sub["id"], {
+            "passed": 0, "total": 2, "max_mark": 10, "score": 0.0,
+            "results": [
+                {"test_case_id": 1, "passed": False, "status": "compile_error"},
+                {"test_case_id": 2, "passed": False, "status": "runtime_error"},
+            ],
+        })
+        self.assertEqual(saved["overall_status"], "graded")
+        self.assertIsNone(saved["compile_stderr"])
+
+    def test_no_results_is_graded_and_explicit_status_wins(self):
+        sub = self.make()
+        self.assertEqual(
+            self.store.save_assessment(sub["id"], {"passed": 0, "total": 1, "results": []})[
+                "overall_status"], "graded")
+        explicit = self.store.save_assessment(sub["id"], {
+            "overall_status": "graded", "passed": 0, "total": 1,
+            "results": [{"test_case_id": 1, "passed": False, "status": "compile_error",
+                         "stderr": "boom"}],
+        })
+        self.assertEqual(explicit["overall_status"], "graded")
+
     def test_bad_assessment_is_rejected_and_old_data_kept(self):
         sub = self.make()
         self.store.save_assessment(sub["id"], _assessment())
