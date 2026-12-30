@@ -74,6 +74,17 @@ languages/java/
 > **Warning — `ApiServer` is for local development only.**
 > Do **not** run `ApiServer` on the faculty VM, and never bind it to `0.0.0.0` with `MPLAB_SANDBOX=local` (it refuses to start in that configuration). On the VM, all traffic goes through the Group 2 execution controller calling `languages/java/execute`.
 
+## Deploying on the Faculty VM
+
+The VM does not run `ApiServer`. Group 2's controller calls `languages/java/execute` for each request (see [`controller/DEPLOYMENT.md`](../../controller/DEPLOYMENT.md)).
+
+1. Install JDK 17+ and pull the sandbox image: `docker pull eclipse-temurin:21-jdk`
+2. Build the module once, as the `mplab` service user, from the repository root:
+   `sh languages/java/scripts/build.sh`
+3. Rebuild after every `git pull` that changes `languages/java/`.
+
+Without step 2, `execute` still works but recompiles the whole module on every request (about 1.7 s instead of 0.6 s per run, measured with the local sandbox). `build/` is git-ignored, so `git pull --ff-only` keeps working.
+
 ## Documentation
 
 * **Task A — Java Language Investigation:** [`docs/language-investigation.md`](docs/language-investigation.md)
