@@ -58,28 +58,37 @@ Example:
 ```json
 {
   "question_id": 1,
+  "overall_status": "graded",
   "max_mark": 10,
   "passed": 2,
   "total": 3,
   "score": 6.67,
+  "compile_stderr": null,
+  "graded_at": "2026-12-30T07:00:00Z",
   "results": [
     {
       "test_case_id": 1,
       "passed": true,
       "is_hidden": false,
-      "status": "success"
-    },
-    {
-      "test_case_id": 2,
-      "passed": true,
-      "is_hidden": false,
-      "status": "success"
+      "status": "success",
+      "stdin": "",
+      "expected_stdout": "1\n",
+      "actual_stdout": "1\n",
+      "stderr": "",
+      "exit_code": 0,
+      "execution_time_ms": 12
     },
     {
       "test_case_id": 3,
       "passed": false,
       "is_hidden": false,
       "status": "success",
+      "stdin": "2\n",
+      "expected_stdout": "4\n",
+      "actual_stdout": "3\n",
+      "stderr": "",
+      "exit_code": 0,
+      "execution_time_ms": 11,
       "message": "Output did not match expected result."
     }
   ],
@@ -90,12 +99,29 @@ Example:
 The response includes:
 
 - `question_id` - ID of the assessed question.
+- `overall_status` - `graded` or `compile_error`.
 - `max_mark` - Maximum marks for the question.
 - `passed` - Number of test cases passed.
-- `total` - Total number of test cases.
+- `total` - Total number of test cases (always matches `results.length`).
 - `score` - Marks obtained by the student.
-- `results` - Results for each test case.
+- `compile_stderr` - Compiler or syntax error text when `overall_status` is `compile_error`, otherwise `null`.
+- `graded_at` - UTC timestamp when grading finished.
+- `results` - One object per test case (see below).
 - `submission_id` - Included only when provided in the request.
+
+Each result object includes:
+
+- `test_case_id`, `passed`, `is_hidden`, `status` (Group 6 stores this as `execute_status`).
+- `stdin`, `expected_stdout`, `actual_stdout`, `stderr`, `exit_code`, `execution_time_ms`.
+- `message` - Present when the test did not pass.
+
+### Compile errors
+
+On the first `compile_error`, remaining tests are not executed. The response still contains one row per test case:
+
+- The failing row has real `stderr` from the controller.
+- Skipped rows use `status` `compile_error`, `passed` false, `actual_stdout` and `stderr` null, and `message` `Not run: code did not compile`.
+- Top-level `overall_status` is `compile_error`, `passed` is 0, `score` is 0, and `compile_stderr` carries the compiler output once.
 
 Group 6 can use this information to save and display the assessment results.
 
@@ -111,9 +137,9 @@ POST /api/assess?student=true
 
 This calls `sanitize_results_for_student()` before returning the results.
 
-If a hidden test case fails, the server will not return its expected or actual output in the student response.
+For hidden tests, `stdin`, `expected_stdout`, `actual_stdout`, and `stderr` are removed from the student response (failed hidden cases still use a generic `message`).
 
-This prevents students from seeing the answers to hidden test cases.
+Group 6 may call without `?student=true` and apply masking in `services/submissions` instead.
 
 Only `true` and `false` are accepted for the student flag. If the flag is missing, the default is `false`.
 
@@ -281,10 +307,6 @@ python -m pytest services/assessment/tests -q
 
 The HTTP server unit tests use mocked assessment functions, so the live controller is not required.
 
-## 11. Future Improvements
+## 11. Version
 
-The current API is version 1.
-
-More features, such as extra test-case information, compile-stop handling, and additional result fields, can be added later.
-
-These changes should be discussed with Group 6 before implementation so both modules use the same request and response format.
+Response fields in Section 3 match the Group 6 `save_assessment` contract on `main` (overall status, compile stderr, per-test I/O, compile-stop with placeholder rows).

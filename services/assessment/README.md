@@ -58,24 +58,35 @@ Example:
 ```json
 {
   "question_id": 1,
+  "overall_status": "graded",
   "passed": 1,
   "total": 1,
   "max_mark": 10,
   "score": 10.0,
+  "compile_stderr": null,
+  "graded_at": "2026-12-30T07:00:00Z",
   "results": [
     {
       "test_case_id": 10,
       "passed": true,
       "is_hidden": false,
-      "status": "success"
+      "status": "success",
+      "stdin": "",
+      "expected_stdout": "1\n",
+      "actual_stdout": "1\n",
+      "stderr": "",
+      "exit_code": 0,
+      "execution_time_ms": 5
     }
   ]
 }
 ```
 
-The result shows how many test cases passed, the total number of test cases, and the final score.
+The result includes overall status, compile stderr when applicable, graded timestamp, score, and one row per test case with execution details.
 
-For failed hidden test cases, `sanitize_results_for_student()` is used to prevent students from seeing the expected or actual output.
+On the first `compile_error`, later tests are not executed; placeholder rows keep `total` aligned with `results` (see `INTERFACE.md`).
+
+For hidden tests, `sanitize_results_for_student()` removes I/O fields from the student view.
 
 ## Project Phases
 
