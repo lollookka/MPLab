@@ -106,6 +106,13 @@ def _evaluate_case(
     return row, run
 
 
+def _zero_passed_rows_on_compile_abort(results: list[dict[str, Any]]) -> None:
+    """Align per-test ``passed`` with top-level ``passed: 0`` on compile-stop."""
+    for row in results:
+        if row.get("passed"):
+            row["passed"] = False
+
+
 def sanitize_results_for_student(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Hide I/O detail for hidden tests; generic message on failed hidden cases."""
     safe: list[dict[str, Any]] = []
@@ -171,6 +178,7 @@ def assess_submission(
     question_id = grading.get("question_id", grading.get("id"))
 
     if compile_stopped:
+        _zero_passed_rows_on_compile_abort(results)
         return {
             "question_id": question_id,
             "overall_status": "compile_error",

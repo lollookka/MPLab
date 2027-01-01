@@ -129,6 +129,33 @@ def test_compile_error_adds_placeholder_rows_and_stops_executing():
     assert out["results"][2]["expected_stdout"] == "3\n"
 
 
+def test_compile_error_after_pass_clears_earlier_passed_flags():
+    def execute_fn(**kwargs):
+        if kwargs.get("stdin") == "":
+            return {
+                "status": "success",
+                "stdout": "1\n",
+                "stderr": "",
+                "exit_code": 0,
+                "execution_time_ms": 1,
+            }
+        return {"status": "compile_error", "stdout": "", "stderr": "SyntaxError: later"}
+
+    grading = {
+        "question_id": 10,
+        "language": "python",
+        "max_mark": 10,
+        "test_cases": [
+            {"id": 1, "stdin": "", "expected_stdout": "1\n", "is_hidden": False, "sort_order": 1},
+            {"id": 2, "stdin": "x", "expected_stdout": "x\n", "is_hidden": False, "sort_order": 2},
+        ],
+    }
+    out = assess_submission("code", grading, execute_fn=execute_fn)
+    assert out["overall_status"] == "compile_error"
+    assert out["passed"] == 0
+    assert all(not r["passed"] for r in out["results"])
+
+
 def test_empty_test_list_raises():
     grading = {"question_id": 3, "language": "go", "max_mark": 8, "test_cases": []}
     with pytest.raises(AssessmentValidationError, match="no test cases"):
