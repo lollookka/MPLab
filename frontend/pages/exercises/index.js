@@ -6,59 +6,63 @@ import { h, store } from "../../js/dom.js";
 import { navigate } from "../../js/router.js";
 import { LANGUAGES, languageById } from "../../js/languages.js";
 import { createCodePanel } from "../../js/code-panel.js";
-import { button, card, emptyState, errorBox, input, loading, select, toast } from "../../js/ui.js";
+import {
+  button, card, emptyState, errorBox, field, input, keepFocus, loading, rowButton, select, toast,
+} from "../../js/ui.js";
 import {
   dataMode, getQuestion, getSubmission, listQuestions, listSubmissions, resetDemoData, submitSolution,
 } from "../shared/data.js";
-import { demoBanner, formatDate, languageBadge, submissionStatusBadge, testPills } from "../shared/results.js";
+import {
+  demoBanner, formatDate, isHiddenResult, languageBadge, submissionErrorSummary, submissionOutcome,
+  submissionStatusBadge, testPills,
+} from "../shared/results.js";
 
 export default {
   render(container, params) {
-    const state = { gone: false, panel: null };
+    // reloadForStudent is set by the open tab: what to refresh when the student changes their name
+    const pageState = { gone: false, panel: null, reloadForStudent: () => {} };
     const activeTab = params.get("tab") === "submissions" ? "submissions" : "exercises";
 
-    const top = h("div");
-    const subNav = renderSubNav(activeTab, () => {
-      if (!state.gone) navigate("exercises", activeTab === "submissions" ? { tab: "submissions" } : { id: params.get("id") || "" });
-    });
-    const body = h("div");
-    container.append(top, subNav, body);
+    const bannerHost = h("div");
+    const pageTabs = renderPageTabs(activeTab, () => pageState.reloadForStudent());
+    const pageBody = h("div");
+    container.append(bannerHost, pageTabs, pageBody);
 
-    dataMode().then((mode) => {
-      if (mode === "demo" && !state.gone) {
-        top.append(demoBanner(() => { resetDemoData(); toast("Demo data reset"); navigate("exercises", { r: Date.now() }); }));
+    dataMode().then((currentMode) => {
+      if (currentMode === "demo" && !pageState.gone) {
+        bannerHost.append(demoBanner(() => { resetDemoData(); toast("Demo data reset"); navigate("exercises", { r: Date.now() }); }));
       }
     });
 
-    if (activeTab === "submissions") renderSubmissionsTab(body, state);
-    else renderExercisesTab(body, params, state);
+    if (activeTab === "submissions") renderSubmissionsTab(pageBody, pageState);
+    else renderExercisesTab(pageBody, params, pageState);
 
     return () => {
-      state.gone = true;
-      if (state.panel) state.panel.destroy();
+      pageState.gone = true;
+      if (pageState.panel) pageState.panel.destroy();
     };
   },
 };
 
 const studentId = () => (store.get("studentName", "") || "").trim();
-const questionIdOf = (s) => s.question_id ?? s.exercise_id;
-const attemptOf = (s) => s.attempt_number ?? s.attempt ?? 1;
+const questionIdOf = (submission) => submission.question_id ?? submission.exercise_id;
+const attemptOf = (submission) => submission.attempt_number ?? submission.attempt ?? 1;
 
-function formatMark(sub) {
-  if (sub.mark == null || sub.mark === "") return "–";
-  const max = sub.max_mark ?? 100;
-  return `${sub.mark} / ${max}`;
+function formatMark(submission) {
+  if (submission.mark == null || submission.mark === "") return "–";
+  const maxMark = submission.max_mark ?? 100;
+  return `${submission.mark} / ${maxMark}`;
 }
 
-function renderSubNav(active, onNameChange) {
-  const tab = (id, label, href) =>
-    h("a.tab" + (active === id ? ".active" : ""), { href }, label);
+function renderPageTabs(activeTabId, onNameChange) {
+  const tabLink = (tabId, label, href) =>
+    h("a.tab" + (activeTabId === tabId ? ".active" : ""), { href, "aria-current": activeTabId === tabId ? "page" : null }, label);
 
   const nameInput = input({
     value: studentId(),
+    id: "student-name",
     placeholder: "Your name / matric no.",
     autocomplete: "name",
-    "aria-label": "Submitting as (student_id)",
   });
   nameInput.classList.add("inline-name-input");
   nameInput.addEventListener("change", () => {
@@ -67,355 +71,401 @@ function renderSubNav(active, onNameChange) {
   });
 
   return h("div.subnav-bar",
-    h("div.tabs.page-tabs",
-      tab("exercises", "Exercises", "#/exercises"),
-      tab("submissions", "My submissions", "#/exercises?tab=submissions")),
-    h("div.inline-name", h("span.muted", "Submitting as"), nameInput));
+    h("nav.tabs.page-tabs", { "aria-label": "Exercises" },
+      tabLink("exercises", "Exercises", "#/exercises"),
+      tabLink("submissions", "My submissions", "#/exercises?tab=submissions")),
+    h("div.inline-name", h("label.muted", { for: "student-name" }, "Submitting as"), nameInput));
 }
 
 // ---- Page 1: Exercises split-pane --------------------------------------------------------------
 
-function renderExercisesTab(body, params, state) {
-  const search = input({ type: "search", placeholder: "Search exercises" });
+function renderExercisesTab(pageBody, params, pageState) {
+  const searchInput = input({ type: "search", placeholder: "Search exercises" });
   const listHost = h("div.side-list", loading("Loading exercises..."));
   const detailHost = h("div.split-main", loading("Select an exercise..."));
 
-  body.append(
+  pageBody.append(
     h("div.split-pane",
       h("aside.split-side.card",
         h("div.card-body",
-          h("label.field-label", "Search"),
-          search,
+          field("Search", searchInput),
           listHost)),
       detailHost));
 
   let exercises = [];
-  let latestByEx = new Map();
+  let latestSubmissionByQuestion = new Map();
   let selectedId = params.get("id") ? Number(params.get("id")) : null;
-  let preloadCode = params.get("codeFrom") ? Number(params.get("codeFrom")) : null;
+  let showLatestSubmission = () => {}; // set when an exercise is opened
+  let submissionIdToRestore = params.get("codeFrom") ? Number(params.get("codeFrom")) : null;
 
   function drawList() {
-    const q = search.value.trim().toLowerCase();
-    const shown = exercises.filter((e) =>
-      !q || e.title.toLowerCase().includes(q) || (e.description || "").toLowerCase().includes(q));
+    const searchText = searchInput.value.trim().toLowerCase();
+    const matchingExercises = exercises.filter((exercise) =>
+      !searchText || exercise.title.toLowerCase().includes(searchText) || (exercise.description || "").toLowerCase().includes(searchText));
 
-    if (!shown.length) {
+    if (!matchingExercises.length) {
       listHost.replaceChildren(emptyState(exercises.length ? "No matching exercises." : "No published exercises yet."));
       return;
     }
-    listHost.replaceChildren(...shown.map((e) => {
-      const sub = latestByEx.get(e.id);
-      const isSelected = e.id === selectedId;
+    keepFocus(listHost, () => listHost.replaceChildren(...matchingExercises.map((exercise) => {
+      const latestSubmission = latestSubmissionByQuestion.get(exercise.id);
+      const isSelected = exercise.id === selectedId;
       return h("button.side-item" + (isSelected ? ".active" : ""), {
         type: "button",
-        onclick: () => selectExercise(e.id),
+        dataset: { rowId: String(exercise.id) },
+        "aria-current": isSelected ? "true" : null,
+        onclick: () => selectExercise(exercise.id),
       },
-        h("strong.side-item-title", e.title),
-        h("div.row", languageBadge(e.language), submissionStatusBadge(sub)));
-    }));
+        h("strong.side-item-title", exercise.title),
+        h("div.row", languageBadge(exercise.language), submissionStatusBadge(latestSubmission)));
+    })));
   }
 
-  async function selectExercise(id, prefillSub = null) {
+  async function selectExercise(id, submissionToRestore = null) {
     selectedId = id;
     drawList();
-    if (state.panel) {
-      state.panel.destroy();
-      state.panel = null;
+    if (pageState.panel) {
+      pageState.panel.destroy();
+      pageState.panel = null;
     }
     detailHost.replaceChildren(loading("Loading exercise..."));
 
-    const res = await getQuestion(id, { include_hidden: false });
-    if (state.gone) return;
-    if (!res.ok) {
-      detailHost.replaceChildren(errorBox("Could not load exercise: " + res.error, () => selectExercise(id)));
+    const response = await getQuestion(id, { include_hidden: false });
+    if (pageState.gone || selectedId !== id) return; // another exercise was opened meanwhile
+    if (!response.ok) {
+      detailHost.replaceChildren(errorBox("Could not load exercise: " + response.error, () => selectExercise(id)));
       return;
     }
-    const ex = res.data;
-    const visibleTests = (ex.test_cases || []).filter((t) => !t.is_hidden);
-    const hiddenCount = Number(ex.hidden_test_count ?? 0);
-    const totalTests = visibleTests.length + hiddenCount;
-    const sample = visibleTests[0] || null;
-    const draftKey = `draft.exercise.${ex.id}`;
-    const initialLang = (prefillSub && prefillSub.language) || ex.language || "java";
-    const initialCode = (prefillSub && prefillSub.source_code)
+    const exercise = response.data;
+    const visibleTests = (exercise.test_cases || []).filter((testCase) => !testCase.is_hidden);
+    // Group 4 doesn't send hidden_test_count (yet), so the real number of tests may be unknown.
+    const hiddenCount = exercise.hidden_test_count ?? null;
+    const totalTests = visibleTests.length + Number(hiddenCount ?? 0);
+    const testCountText = hiddenCount === null ? "all test cases" : `all ${totalTests} test case${totalTests === 1 ? "" : "s"}`;
+    const firstSampleTest = visibleTests[0] || null;
+    const draftKey = `draft.exercise.${exercise.id}`;
+    const initialLanguageId = (submissionToRestore && submissionToRestore.language) || exercise.language || "java";
+    const initialCode = (submissionToRestore && submissionToRestore.source_code)
       || store.get(draftKey)
-      || languageById(initialLang).template;
+      || languageById(initialLanguageId).template;
 
     const sampleBlock = visibleTests.length
       ? h("div.stack",
-          ...visibleTests.map((t, idx) => h("div.sample-grid",
+          ...visibleTests.map((testCase, index) => h("div.sample-grid",
             h("div.sample-box",
-              h("div.muted", visibleTests.length > 1 ? `Sample input ${idx + 1}` : "Sample input"),
-              h("pre.cell-pre", t.stdin || "(empty)")),
+              h("div.muted", visibleTests.length > 1 ? `Sample input ${index + 1}` : "Sample input"),
+              h("pre.cell-pre", testCase.stdin || "(empty)")),
             h("div.sample-box",
-              h("div.muted", visibleTests.length > 1 ? `Sample output ${idx + 1}` : "Sample output"),
-              h("pre.cell-pre", t.expected_stdout || "(empty)")))))
+              h("div.muted", visibleTests.length > 1 ? `Sample output ${index + 1}` : "Sample output"),
+              testCase.expected_stdout === undefined
+                ? h("div.muted", "Not provided")
+                : h("pre.cell-pre", testCase.expected_stdout || "(empty)")))))
       : null;
 
-    const testSummary = hiddenCount > 0
+    const testSummary = hiddenCount === null
+      ? `${visibleTests.length} sample test${visibleTests.length === 1 ? "" : "s"}`
+      : hiddenCount > 0
       ? `${visibleTests.length} sample · ${hiddenCount} hidden test${hiddenCount === 1 ? "" : "s"}`
       : `${totalTests} test case${totalTests === 1 ? "" : "s"}`;
 
-    const detailCard = card(
+    const detailCard = card({ body: [
       h("div.detail-head",
         h("div",
-          h("h2.detail-title", ex.title),
-          h("p.task-text", ex.description || "")),
+          h("h2.detail-title", exercise.title),
+          h("p.task-text", exercise.description || "")),
         h("div.row.detail-pills",
-          h("span.pill.lang-pill", `Required: ${languageById(initialLang).name}`),
-          ex.max_mark != null ? h("span.pill", `Max mark: ${ex.max_mark}`) : null,
+          h("span.pill.lang-pill", `Required: ${languageById(initialLanguageId).name}`),
+          exercise.max_mark != null ? h("span.pill", `Max mark: ${exercise.max_mark}`) : null,
           h("span.pill", testSummary))),
-      sampleBlock);
+      sampleBlock,
+    ] });
 
     const editorWrap = h("div");
-    const progressLine = h("div.muted.small-note");
+    const progressLine = h("div.muted.small-note", { role: "status" });
     const latestHost = h("div");
 
-    let chosenLang = initialLang;
-    const langPicker = !ex.language
+    let chosenLanguageId = initialLanguageId;
+    const languagePicker = !exercise.language
       ? h("div.row.lang-choose",
-          h("span.muted", "Language:"),
-          select(LANGUAGES.map((l) => ({ value: l.id, label: l.name })), chosenLang, (v) => {
-            chosenLang = v;
-            if (state.panel) state.panel.setLanguage(v);
-          }))
+          field("Language", select(LANGUAGES.map((language) => ({ value: language.id, label: language.name })), chosenLanguageId, {
+            onchange: (event) => {
+              chosenLanguageId = event.target.value;
+              if (pageState.panel) pageState.panel.setLanguage(chosenLanguageId);
+            },
+          })))
       : null;
 
     const helperNote = h("p.muted.small-note",
-      `Run only tries the code. Submit saves your solution and runs all ${totalTests} test case${totalTests === 1 ? "" : "s"}.`);
+      `Run only tries the code. Submit saves your solution and runs ${testCountText}.`);
 
-    detailHost.replaceChildren(detailCard, h("div.stack", langPicker, editorWrap, helperNote, progressLine, latestHost));
+    detailHost.replaceChildren(detailCard, h("div.stack", languagePicker, editorWrap, helperNote, progressLine, latestHost));
 
-    state.panel = createCodePanel(editorWrap, {
-      language: chosenLang,
+    pageState.panel = createCodePanel(editorWrap, {
+      language: chosenLanguageId,
       code: initialCode,
       height: 270,
       submitLabel: "Submit solution",
-      onSubmit: async (code, langId) => {
-        const sid = studentId() || "Student";
-        if (!studentId()) store.set("studentName", sid);
-        store.set(draftKey, code);
-        progressLine.textContent = `Running test cases (0/${totalTests})...`;
-        const subRes = await submitSolution(
-          { exercise: ex, student_id: sid, language: langId, source_code: code },
-          (done, total) => { progressLine.textContent = `Running test cases (${done}/${total})...`; });
-        progressLine.textContent = "";
-        if (state.gone) return;
-        if (!subRes.ok) {
-          toast("Submission failed: " + subRes.error, "bad");
+      onChange: (code) => store.set(draftKey, code),
+      onSubmit: async (code, languageId) => {
+        const currentStudentId = studentId();
+        if (!currentStudentId) {
+          toast("Enter your name or matric number before submitting", "warn");
+          document.getElementById("student-name").focus();
           return;
         }
-        latestByEx.set(ex.id, subRes.data);
+        store.set(draftKey, code);
+        progressLine.textContent = "Running test cases...";
+        const submissionResponse = await submitSolution(
+          { exercise: exercise, student_id: currentStudentId, language: languageId, source_code: code },
+          (completedCount, totalCount) => { progressLine.textContent = `Running test cases (${completedCount}/${totalCount})...`; });
+        progressLine.textContent = "";
+        if (pageState.gone || currentStudentId !== studentId()) return;
+        if (!submissionResponse.ok) {
+          toast("Submission failed: " + submissionResponse.error, "bad");
+          return;
+        }
+        latestSubmissionByQuestion.set(exercise.id, submissionResponse.data);
         drawList();
-        renderLatestSubmission(latestHost, subRes.data);
+        if (selectedId === exercise.id) renderLatestSubmission(latestHost, submissionResponse.data);
         toast("Solution submitted");
       },
     });
-    if (sample && sample.stdin) state.panel.setStdin(sample.stdin);
+    if (firstSampleTest && firstSampleTest.stdin) pageState.panel.setStdin(firstSampleTest.stdin);
 
-    const currentSub = latestByEx.get(ex.id);
-    if (currentSub) {
-      if (Array.isArray(currentSub.results)) {
-        renderLatestSubmission(latestHost, currentSub);
-      } else {
-        const full = await getSubmission(currentSub.id, { role: "student" });
-        if (!state.gone && full.ok) {
-          latestByEx.set(ex.id, full.data);
-          renderLatestSubmission(latestHost, full.data);
-        }
+    showLatestSubmission = async () => {
+      const currentSubmission = latestSubmissionByQuestion.get(exercise.id);
+      if (!currentSubmission) return latestHost.replaceChildren();
+      if (Array.isArray(currentSubmission.results)) return renderLatestSubmission(latestHost, currentSubmission);
+      const fullSubmission = await getSubmission(currentSubmission.id, { role: "student" });
+      // Ignore the answer if the student or the submission changed while we were waiting.
+      if (pageState.gone || latestSubmissionByQuestion.get(exercise.id) !== currentSubmission) return;
+      if (fullSubmission.ok) {
+        latestSubmissionByQuestion.set(exercise.id, fullSubmission.data);
+        renderLatestSubmission(latestHost, fullSubmission.data);
       }
-    }
+    };
+    await showLatestSubmission();
   }
 
-  function renderLatestSubmission(host, sub) {
-    const attemptLabel = `Attempt ${attemptOf(sub)} · ${formatDate(sub.submitted_at)}`;
-    const reviewed = sub.review_status === "reviewed" || !!sub.feedback;
+  function renderLatestSubmission(host, submission) {
+    const attemptLabel = `Attempt ${attemptOf(submission)} · ${formatDate(submission.submitted_at)}`;
+    const reviewed = submission.review_status === "reviewed" || !!submission.feedback;
+    const goToLine = pageState.panel ? pageState.panel.goToLine : undefined;
     host.replaceChildren(
-      card(
+      card({ body: [
         h("div.latest-head",
           h("strong", "Latest submission"),
-          submissionStatusBadge(sub),
+          submissionStatusBadge(submission),
           h("span.muted", attemptLabel)),
-        Array.isArray(sub.results) ? testPills(sub.results) : null,
+        Array.isArray(submission.results) ? testPills(submission.results) : null,
+        submissionErrorSummary(submission, { onGoToLine: goToLine }),
         h("div.latest-feedback.muted",
           "Lecturer feedback: ",
-          reviewed && sub.feedback ? h("span", sub.feedback) : "Not reviewed yet")));
+          reviewed ? h("span", submission.feedback || "Reviewed, no comment") : "Not reviewed yet"),
+      ] }));
   }
 
-  async function load() {
-    const sid = studentId();
-    const [exRes, subRes] = await Promise.all([
-      listQuestions({ include_archived: false }),
-      listSubmissions(sid ? { student_id: sid, latest_only: true } : { latest_only: true }),
-    ]);
-    if (state.gone) return;
-    if (!exRes.ok) {
-      listHost.replaceChildren(errorBox("Could not load exercises: " + exRes.error, load));
+  /** Latest attempt per exercise. Without a name we don't know whose submissions to ask for. */
+  async function loadLatestSubmissions() {
+    const currentStudentId = studentId();
+    const response = currentStudentId
+      ? await listSubmissions({ student_id: currentStudentId, latest_only: true })
+      : { ok: true, data: [] };
+    if (pageState.gone || currentStudentId !== studentId()) return;
+    if (!response.ok) toast("Could not load your submissions: " + response.error, "warn");
+    latestSubmissionByQuestion = new Map();
+    for (const latestSubmission of (response.data || [])) {
+      const questionId = questionIdOf(latestSubmission);
+      if (!latestSubmissionByQuestion.has(questionId)) latestSubmissionByQuestion.set(questionId, latestSubmission);
+    }
+  }
+
+  // Only refreshes the badges and results, so the code in the editor is kept.
+  pageState.reloadForStudent = async () => {
+    await loadLatestSubmissions();
+    if (pageState.gone) return;
+    drawList();
+    showLatestSubmission();
+  };
+
+  async function loadExercises() {
+    const [questionsResponse] = await Promise.all([listQuestions({ include_archived: false }), loadLatestSubmissions()]);
+    if (pageState.gone) return;
+    if (!questionsResponse.ok) {
+      listHost.replaceChildren(errorBox("Could not load exercises: " + questionsResponse.error, loadExercises));
       return;
     }
-    exercises = (exRes.data || []).filter((e) => !e.is_archived);
-    latestByEx = new Map();
-    for (const s of (subRes.data || [])) {
-      const qid = questionIdOf(s);
-      if (!latestByEx.has(qid)) latestByEx.set(qid, s);
-    }
+    exercises = (questionsResponse.data || []).filter((exercise) => !exercise.is_archived);
     if (!exercises.length) {
       drawList();
       detailHost.replaceChildren(emptyState("No exercises published yet.", "Ask your lecturer to publish an exercise."));
       return;
     }
-    const target = exercises.some((e) => e.id === selectedId) ? selectedId : exercises[0].id;
-    let prefillSub = null;
-    if (preloadCode) {
-      const full = await getSubmission(preloadCode, { role: "student" });
-      if (full.ok) prefillSub = full.data;
-      preloadCode = null;
+    const exerciseToOpen = exercises.some((exercise) => exercise.id === selectedId) ? selectedId : exercises[0].id;
+    let submissionToRestore = null;
+    if (submissionIdToRestore) {
+      const fullSubmission = await getSubmission(submissionIdToRestore, { role: "student" });
+      if (fullSubmission.ok) submissionToRestore = fullSubmission.data;
+      submissionIdToRestore = null;
     }
-    selectExercise(target, prefillSub);
+    selectExercise(exerciseToOpen, submissionToRestore);
   }
 
-  search.addEventListener("input", drawList);
-  load();
+  searchInput.addEventListener("input", drawList);
+  loadExercises();
 }
 
 // ---- Page 2: My submissions split-pane ---------------------------------------------------------
 
-function renderSubmissionsTab(body, state) {
-  const exFilter = select([{ value: "", label: "All exercises" }], "");
+function renderSubmissionsTab(pageBody, pageState) {
+  const exerciseFilter = select([{ value: "", label: "All exercises" }], "");
   const statusFilter = select([
     { value: "", label: "Any status" },
     { value: "passed", label: "Passed" },
     { value: "partial", label: "Partial" },
+    { value: "failed", label: "Failed" },
     { value: "compile_error", label: "Compile error" },
-    { value: "runtime_error", label: "Runtime error" },
-    { value: "timeout", label: "Timeout" },
+    { value: "not_tested", label: "Not tested" },
   ], "");
   const tableHost = h("div", loading("Loading submissions..."));
   const detailHost = h("aside.split-detail", emptyState("Select a submission to see details."));
 
-  body.append(
+  pageBody.append(
     h("div.split-pane.split-wide-left",
       h("section.card.split-main",
         h("div.card-body",
           h("div.filters",
-            h("div.filter-field", h("label.field-label", "Exercise"), exFilter),
-            h("div.filter-field", h("label.field-label", "Status"), statusFilter)),
+            field("Exercise", exerciseFilter),
+            field("Status", statusFilter)),
           tableHost)),
       detailHost));
 
-  let allSubs = [];
-  let exTitles = new Map();
+  let submissions = [];
+  let exerciseTitles = new Map();
   let selectedId = null;
 
   function drawTable() {
-    if (!allSubs.length) {
-      tableHost.replaceChildren(emptyState("No submissions yet.", "Submit a solution from the Exercises tab to see it here."));
+    if (!submissions.length) {
+      tableHost.replaceChildren(!studentId()
+        ? emptyState("Whose submissions?", "Enter your name or matric number at the top of the page.")
+        : exerciseFilter.value || statusFilter.value
+          ? emptyState("No submissions match these filters.")
+          : emptyState("No submissions yet.", "Submit a solution from the Exercises tab to see it here."));
       detailHost.replaceChildren(emptyState("No submission selected."));
       return;
     }
-    if (!allSubs.some((s) => s.id === selectedId)) selectedId = allSubs[0].id;
+    if (!submissions.some((submission) => submission.id === selectedId)) selectedId = submissions[0].id;
 
-    const tbl = h("table.tbl.clickable-rows",
+    const submissionsTable = h("table.tbl.clickable-rows",
       h("thead", h("tr",
         h("th", "Exercise"), h("th", "Language"), h("th", "Submitted"),
         h("th", "Tests"), h("th", "Mark"), h("th", "Feedback"))),
-      h("tbody", ...allSubs.map((s) => {
-        const active = s.id === selectedId;
-        const qid = questionIdOf(s);
-        const title = s.exercise_title || exTitles.get(qid) || `Question #${qid}`;
-        const label = `${title} · attempt ${attemptOf(s)}`;
-        const reviewed = s.review_status === "reviewed" || !!s.feedback || s.mark != null;
-        return h("tr" + (active ? ".active-row" : ""), {
-          onclick: () => { selectedId = s.id; drawTable(); },
+      h("tbody", ...submissions.map((submission) => {
+        const isSelected = submission.id === selectedId;
+        const questionId = questionIdOf(submission);
+        const title = submission.exercise_title || exerciseTitles.get(questionId) || `Question #${questionId}`;
+        const label = `${title} · attempt ${attemptOf(submission)}`;
+        const reviewed = submission.review_status === "reviewed" || !!submission.feedback || submission.mark != null;
+        return h("tr" + (isSelected ? ".active-row" : ""), {
+          onclick: () => { selectedId = submission.id; drawTable(); },
         },
-          h("td", active ? h("strong", label) : label),
-          h("td", languageById(s.language).name),
-          h("td.muted", formatDate(s.submitted_at)),
-          h("td", submissionStatusBadge(s, { short: true })),
-          h("td", formatMark(s)),
+          h("td", rowButton(label, { rowId: submission.id, isSelected })),
+          h("td", languageById(submission.language).name),
+          h("td.muted", formatDate(submission.submitted_at)),
+          h("td", submissionStatusBadge(submission, { short: true })),
+          h("td", formatMark(submission)),
           h("td.muted", reviewed ? "Reviewed" : "Not reviewed"));
       })));
 
-    tableHost.replaceChildren(h("div.table-wrap", tbl));
+    keepFocus(tableHost, () => tableHost.replaceChildren(h("div.table-wrap", submissionsTable)));
     loadDetail(selectedId);
   }
 
   async function loadDetail(id) {
     detailHost.replaceChildren(loading("Loading submission..."));
-    const res = await getSubmission(id, { role: "student" });
-    if (state.gone || selectedId !== id) return;
-    if (!res.ok) {
-      detailHost.replaceChildren(errorBox("Could not load submission: " + res.error, () => loadDetail(id)));
+    const response = await getSubmission(id, { role: "student" });
+    if (pageState.gone || selectedId !== id) return;
+    if (!response.ok) {
+      detailHost.replaceChildren(errorBox("Could not load submission: " + response.error, () => loadDetail(id)));
       return;
     }
-    const sub = res.data;
-    const qid = questionIdOf(sub);
-    const title = sub.exercise_title || exTitles.get(qid) || `Question #${qid}`;
-    const results = sub.results || [];
+    const submission = response.data;
+    const questionId = questionIdOf(submission);
+    const title = submission.exercise_title || exerciseTitles.get(questionId) || `Question #${questionId}`;
+    const results = submission.results || [];
     const shownTests = results.slice(0, 3);
-    const extra = results.length - shownTests.length;
+    const remainingTestCount = results.length - shownTests.length;
 
     const testList = h("div.sub-test-list",
       h("div.muted.small-note", "Test results"),
-      ...shownTests.map((r, i) => {
-        const idx = r.test_index ?? (i + 1);
-        const hidden = r.visible_to_student === false || r.visible_to_student === 0 || !!r.hidden;
-        const preview = hidden ? "Hidden test" : JSON.stringify(r.stdin ?? r.input ?? "");
-        const st = r.execute_status ?? r.status;
-        const verdict = r.passed ? h("span.good", "Passed")
-          : h("span.weak", st && st !== "success" ? st.replace(/_/g, " ") : "Failed");
-        return h("div.sub-test-row", h("span", `Test ${idx} · ${preview}`), verdict);
+      ...shownTests.map((result, index) => {
+        const testNumber = result.test_index ?? (index + 1);
+        const testInput = result.stdin ?? result.input;
+        const preview = isHiddenResult(result) ? "Hidden test" : testInput == null ? null : JSON.stringify(testInput);
+        const executionStatus = result.execute_status ?? result.status;
+        const verdict = result.passed ? h("span.good", "Passed")
+          : h("span.weak", executionStatus && executionStatus !== "success" ? executionStatus.replace(/_/g, " ") : "Failed");
+        return h("div.sub-test-row", h("span", `Test ${testNumber}` + (preview ? ` · ${preview}` : "")), verdict);
       }),
-      extra > 0 ? h("div.muted.small-note", `+ ${extra} more`) : null);
+      remainingTestCount > 0 ? h("div.muted.small-note", `+ ${remainingTestCount} more`) : null);
 
-    const markLabel = sub.mark != null ? ` · Mark ${formatMark(sub)}` : "";
-    const fbBox = h("div.sub-fb-box",
+    const markLabel = submission.mark != null ? ` · Mark ${formatMark(submission)}` : "";
+    const feedbackBox = h("div.sub-fb-box",
       h("div.muted.small-note", `Lecturer feedback${markLabel}`),
-      h("p", sub.feedback || "Not reviewed yet."));
+      h("p", submission.feedback || (submission.review_status === "reviewed" ? "Reviewed, no comment." : "Not reviewed yet.")));
 
-    const viewCodeBtn = button("View submitted code", {
+    const viewCodeButton = button("View submitted code", {
       variant: "ghost",
-      onClick: () => navigate("exercises", { id: qid, codeFrom: sub.id }),
+      onClick: () => navigate("exercises", { id: questionId, codeFrom: submission.id }),
     });
 
     detailHost.replaceChildren(
-      card(
+      card({ body: [
         h("div.latest-head",
-          h("h3.detail-sub-title", title),
+          h("h2.detail-sub-title", title),
           h("span.spacer"),
-          submissionStatusBadge(sub)),
+          submissionStatusBadge(submission)),
         testList,
-        fbBox,
-        h("div", viewCodeBtn)));
+        submissionErrorSummary(submission),
+        feedbackBox,
+        h("div", viewCodeButton),
+      ] }));
   }
 
   async function loadSubmissions() {
     tableHost.replaceChildren(loading("Loading submissions..."));
-    const filter = { include_results: false };
-    if (studentId()) filter.student_id = studentId();
-    if (exFilter.value) filter.question_id = exFilter.value;
-    if (statusFilter.value) filter.status = statusFilter.value;
-    const subRes = await listSubmissions(filter);
-    if (state.gone) return;
-    if (!subRes.ok) {
-      tableHost.replaceChildren(errorBox("Could not load submissions: " + subRes.error, loadSubmissions));
+    const currentStudentId = studentId();
+    if (!currentStudentId) {
+      submissions = [];
+      drawTable();
       return;
     }
-    allSubs = subRes.data || [];
+    const filter = { include_results: false, student_id: currentStudentId };
+    if (exerciseFilter.value) filter.question_id = exerciseFilter.value;
+    const submissionsResponse = await listSubmissions(filter);
+    if (pageState.gone || currentStudentId !== studentId()) return;
+    if (!submissionsResponse.ok) {
+      tableHost.replaceChildren(errorBox("Could not load submissions: " + submissionsResponse.error, loadSubmissions));
+      return;
+    }
+    // Passed/partial/failed are our own words for the counts, so that filter runs here, not on the server.
+    submissions = (submissionsResponse.data || [])
+      .filter((submission) => !statusFilter.value || submissionOutcome(submission) === statusFilter.value);
     drawTable();
   }
 
-  async function init() {
-    const exRes = await listQuestions({ include_archived: true });
-    if (state.gone) return;
-    exTitles = new Map((exRes.data || []).map((e) => [e.id, e.title]));
-    exFilter.replaceChildren(
+  async function loadPage() {
+    const questionsResponse = await listQuestions({ include_archived: true });
+    if (pageState.gone) return;
+    exerciseTitles = new Map((questionsResponse.data || []).map((exercise) => [exercise.id, exercise.title]));
+    exerciseFilter.replaceChildren(
       h("option", { value: "" }, "All exercises"),
-      ...(exRes.data || []).map((e) => h("option", { value: String(e.id) }, e.title)));
+      ...(questionsResponse.data || []).map((exercise) => h("option", { value: String(exercise.id) }, exercise.title)));
     await loadSubmissions();
   }
 
-  exFilter.addEventListener("change", loadSubmissions);
+  pageState.reloadForStudent = loadSubmissions;
+  exerciseFilter.addEventListener("change", loadSubmissions);
   statusFilter.addEventListener("change", loadSubmissions);
-  init();
+  loadPage();
 }

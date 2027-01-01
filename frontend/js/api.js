@@ -2,7 +2,7 @@
 // Nothing in here throws: every function resolves with a plain object, so pages don't need try/catch.
 import { config } from "./config.js";
 
-// Status values from our API proposal (docs/week1/04-api-proposal.md).
+// Status values from API_SPEC.md, plus two the pages use themselves (memory limit, invalid request).
 export const STATUSES = [
   "success", "compile_error", "runtime_error", "timeout", "memory_limit_exceeded",
   "unsupported_language", "invalid_request", "internal_error",
@@ -24,22 +24,22 @@ const STATUS_ALIASES = {
 
 async function request(path, options = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs || config.requestTimeoutMs);
+  const timeoutTimer = setTimeout(() => controller.abort(), options.timeoutMs || config.requestTimeoutMs);
   try {
-    const res = await fetch(config.apiBase + path, {
+    const httpResponse = await fetch(config.apiBase + path, {
       ...options,
       signal: controller.signal,
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     });
     let body = null;
     try {
-      body = await res.json();
+      body = await httpResponse.json();
     } catch {
       body = null; // not JSON, e.g. an nginx error page
     }
-    return { ok: res.ok, http: res.status, body };
-  } catch (err) {
-    const timedOut = err && err.name === "AbortError";
+    return { ok: httpResponse.ok, http: httpResponse.status, body };
+  } catch (requestError) {
+    const timedOut = requestError && requestError.name === "AbortError";
     return {
       ok: false,
       http: 0,
@@ -47,11 +47,11 @@ async function request(path, options = {}) {
       networkError: timedOut ? "The server did not answer in time" : "Cannot reach the MPLab API at " + config.apiBase,
     };
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timeoutTimer);
   }
 }
 
-const asText = (v) => (v == null ? "" : typeof v === "string" ? v : JSON.stringify(v));
+const toText = (value) => (value == null ? "" : typeof value === "string" ? value : JSON.stringify(value));
 
 /**
  * Cleans up a controller response so the rest of the UI can rely on its shape.
@@ -59,34 +59,34 @@ const asText = (v) => (v == null ? "" : typeof v === "string" ? v : JSON.stringi
  */
 export function normalizeResult(body) {
   const warnings = [];
-  const raw = String(body.status ?? "").trim();
-  let status = raw.toLowerCase().replace(/[\s-]+/g, "_");
+  const rawStatus = String(body.status ?? "").trim();
+  let status = rawStatus.toLowerCase().replace(/[\s-]+/g, "_");
 
   if (STATUS_ALIASES[status]) {
-    warnings.push(`status "${raw}" is not in the agreed list, treated as "${STATUS_ALIASES[status]}"`);
+    warnings.push(`status "${rawStatus}" is not in the agreed list, treated as "${STATUS_ALIASES[status]}"`);
     status = STATUS_ALIASES[status];
-  } else if (status !== raw) {
-    warnings.push(`status "${raw}" should be lowercase snake_case ("${status}")`);
+  } else if (status !== rawStatus) {
+    warnings.push(`status "${rawStatus}" should be lowercase snake_case ("${status}")`);
   }
 
-  for (const [field, alias] of [["stdout", "output"], ["stderr", "error"], ["exit_code", "exitCode"]]) {
+  for (const [field, alternativeName] of [["stdout", "output"], ["stderr", "error"], ["exit_code", "exitCode"]]) {
     if (!(field in body)) {
-      warnings.push(alias in body ? `uses "${alias}" instead of "${field}"` : `missing field "${field}"`);
+      warnings.push(alternativeName in body ? `uses "${alternativeName}" instead of "${field}"` : `missing field "${field}"`);
     }
   }
 
   const result = {
     ...body,
     status,
-    stdout: asText(body.stdout ?? body.output),
-    stderr: asText(body.stderr ?? body.error ?? body.errors),
+    stdout: toText(body.stdout ?? body.output),
+    stderr: toText(body.stderr ?? body.error ?? body.errors),
     exit_code: body.exit_code ?? body.exitCode ?? null,
   };
 
   if (!STATUSES.includes(status)) {
-    warnings.push(`unknown status "${raw}"`);
+    warnings.push(`unknown status "${rawStatus}"`);
     result.status = "internal_error";
-    result.message = `The server sent a status we don't know: "${raw || "(empty)"}"`;
+    result.message = `The server sent a status we don't know: "${rawStatus || "(empty)"}"`;
   }
   if (warnings.length) result.contract_warnings = warnings;
   return result;
@@ -95,70 +95,88 @@ export function normalizeResult(body) {
 /** POST /execute  ->  { status, stdout, stderr, exit_code, ... } */
 export async function execute({ language, source_code, stdin }) {
   const started = performance.now();
-  const r = await request("/execute", {
+  const response = await request("/execute", {
     method: "POST",
     body: JSON.stringify({ language, source_code, stdin }),
   });
   const roundTripMs = Math.round(performance.now() - started);
 
-  if (r.body && typeof r.body === "object" && ("status" in r.body || "stdout" in r.body || "output" in r.body)) {
-    return { ...normalizeResult(r.body), round_trip_ms: roundTripMs, http_status: r.http };
+  if (response.body && typeof response.body === "object" && ("status" in response.body || "stdout" in response.body || "output" in response.body)) {
+    return { ...normalizeResult(response.body), round_trip_ms: roundTripMs, http_status: response.http };
   }
   return {
-    status: r.networkError ? "network_error" : "internal_error",
+    status: response.networkError ? "network_error" : "internal_error",
     stdout: "",
     stderr: "",
     exit_code: null,
-    message: r.networkError || `Unexpected response from server (HTTP ${r.http})`,
+    message: response.networkError || `Unexpected response from server (HTTP ${response.http})`,
     round_trip_ms: roundTripMs,
-    http_status: r.http,
+    http_status: response.http,
   };
+}
+
+/**
+ * POST /execute/batch  ->  compile once, run once per input (for test cases).
+ * Returns { status, results: [...] }, or null if there's no batch endpoint for this language,
+ * in which case the caller just does one execute() per input.
+ */
+export async function executeBatch({ language, source_code, inputs }) {
+  const response = await request("/execute/batch", {
+    method: "POST",
+    body: JSON.stringify({ language, source_code, inputs }),
+  });
+  if (!response.ok || !response.body || !Array.isArray(response.body.results)) {
+    return null;
+  }
+  // A compile error comes back as a normal answer with an empty results list.
+  if (response.body.status === "compile_error") return { ...normalizeResult(response.body), results: [] };
+  return { ...response.body, results: response.body.results.map(normalizeResult) };
 }
 
 /** GET /languages  ->  [{ value, id, name, available, version }], or null if missing. */
 export async function getLanguages() {
-  const r = await request("/languages", { method: "GET", timeoutMs: 8000 });
-  if (!r.ok || !r.body) return null;
-  const list = Array.isArray(r.body) ? r.body : r.body.languages;
-  if (!Array.isArray(list)) return null;
-  return list.map((l) => ({
-    ...l,
-    id: l.id ?? l.value,
-    value: l.value ?? l.id,
-    available: Boolean(l.available),
+  const response = await request("/languages", { method: "GET", timeoutMs: 8000 });
+  if (!response.ok || !response.body) return null;
+  const languageList = Array.isArray(response.body) ? response.body : response.body.languages;
+  if (!Array.isArray(languageList)) return null;
+  return languageList.map((language) => ({
+    ...language,
+    id: language.id ?? language.value,
+    value: language.value ?? language.id,
+    available: Boolean(language.available),
   }));
 }
 
 /** GET /examples/{lang}  ->  [{ id, title, concept, source_code }] (empty when none). */
 export async function getExamples(language) {
-  const r = await request("/examples/" + encodeURIComponent(language), { method: "GET", timeoutMs: 8000 });
-  return r.ok && r.body && Array.isArray(r.body.examples) ? r.body.examples : [];
+  const response = await request("/examples/" + encodeURIComponent(language), { method: "GET", timeoutMs: 8000 });
+  return response.ok && response.body && Array.isArray(response.body.examples) ? response.body.examples : [];
 }
 
 /** GET /languages  ->  { up, info } (uses API_SPEC.md §6 GET /api/languages). */
 export async function health() {
-  const r = await request("/languages", { method: "GET", timeoutMs: 5000 });
-  const list = r.ok && r.body
-    ? (Array.isArray(r.body) ? r.body : Array.isArray(r.body.languages) ? r.body.languages : null)
+  const response = await request("/languages", { method: "GET", timeoutMs: 5000 });
+  const languageList = response.ok && response.body
+    ? (Array.isArray(response.body) ? response.body : Array.isArray(response.body.languages) ? response.body.languages : null)
     : null;
-  return { up: Boolean(list), info: list };
+  return { up: Boolean(languageList), info: languageList };
 }
 
 // ---- generic helpers for the other groups' endpoints (questions, submissions, results) ----------
 // They go through request() too, so timeouts/errors work the same. All return { ok, http, data, error }.
 
-function wrap(r) {
-  if (r.networkError) return { ok: false, http: 0, data: null, error: r.networkError };
-  const error = r.ok ? null : (r.body && (r.body.message || r.body.error)) || `Request failed (HTTP ${r.http})`;
-  return { ok: r.ok, http: r.http, data: r.body, error };
+function toApiResult(response) {
+  if (response.networkError) return { ok: false, http: 0, data: null, error: response.networkError };
+  const errorMessage = response.ok ? null : (response.body && (response.body.message || response.body.error)) || `Request failed (HTTP ${response.http})`;
+  return { ok: response.ok, http: response.http, data: response.body, error: errorMessage };
 }
 
 export const api = {
-  get: async (path) => wrap(await request(path, { method: "GET" })),
-  post: async (path, data) => wrap(await request(path, data === undefined
+  get: async (path) => toApiResult(await request(path, { method: "GET" })),
+  post: async (path, data) => toApiResult(await request(path, data === undefined
     ? { method: "POST" }
     : { method: "POST", body: JSON.stringify(data) })),
-  put: async (path, data) => wrap(await request(path, { method: "PUT", body: JSON.stringify(data ?? {}) })),
-  patch: async (path, data) => wrap(await request(path, { method: "PATCH", body: JSON.stringify(data ?? {}) })),
-  del: async (path) => wrap(await request(path, { method: "DELETE" })),
+  put: async (path, data) => toApiResult(await request(path, { method: "PUT", body: JSON.stringify(data ?? {}) })),
+  patch: async (path, data) => toApiResult(await request(path, { method: "PATCH", body: JSON.stringify(data ?? {}) })),
+  del: async (path) => toApiResult(await request(path, { method: "DELETE" })),
 };

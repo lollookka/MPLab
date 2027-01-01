@@ -6,5 +6,5 @@ window.MPLAB_ENV = {
   apiBase: "/api",
 
   // Footer text, so we can tell which version is deployed during a demo.
-  buildTag: "v0.6 (Week 6)",
+  buildTag: "v0.7 (Week 7)",
 };

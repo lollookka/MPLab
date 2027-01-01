@@ -1,36 +1,36 @@
 // Small DOM helpers shared by all views.
 
 /** h("div.card#id", { onclick, title }, child1, "text", ...) */
-export function h(tag, attrs, ...children) {
-  const [name, ...rest] = tag.split(/(?=[.#])/);
-  const el = document.createElement(name || "div");
-  for (const part of rest) {
-    if (part[0] === ".") el.classList.add(part.slice(1));
-    else if (part[0] === "#") el.id = part.slice(1);
+export function h(tag, attributes, ...children) {
+  const [tagName, ...selectorParts] = tag.split(/(?=[.#])/);
+  const element = document.createElement(tagName || "div");
+  for (const selectorPart of selectorParts) {
+    if (selectorPart[0] === ".") element.classList.add(selectorPart.slice(1));
+    else if (selectorPart[0] === "#") element.id = selectorPart.slice(1);
   }
-  if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) {
-    children.unshift(attrs);
-    attrs = null;
+  if (attributes && (typeof attributes !== "object" || attributes instanceof Node || Array.isArray(attributes))) {
+    children.unshift(attributes);
+    attributes = null;
   }
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v == null || v === false) continue;
-    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
-    else if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k === "text") el.textContent = v;
-    else el.setAttribute(k, v === true ? "" : v);
+  for (const [attributeName, attributeValue] of Object.entries(attributes || {})) {
+    if (attributeValue == null || attributeValue === false) continue;
+    if (attributeName.startsWith("on") && typeof attributeValue === "function") element.addEventListener(attributeName.slice(2), attributeValue);
+    else if (attributeName === "dataset") Object.assign(element.dataset, attributeValue);
+    else if (attributeName === "text") element.textContent = attributeValue;
+    else element.setAttribute(attributeName, attributeValue === true ? "" : attributeValue);
   }
-  for (const c of children.flat()) {
-    if (c == null || c === false) continue;
-    el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const child of children.flat()) {
+    if (child == null || child === false) continue;
+    element.appendChild(child instanceof Node ? child : document.createTextNode(String(child)));
   }
-  return el;
+  return element;
 }
 
 export const store = {
   get(key, fallback = null) {
     try {
-      const v = localStorage.getItem("mplab." + key);
-      return v === null ? fallback : v;
+      const storedValue = localStorage.getItem("mplab." + key);
+      return storedValue === null ? fallback : storedValue;
     } catch {
       return fallback;
     }

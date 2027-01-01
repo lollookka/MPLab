@@ -5,8 +5,31 @@ import { h } from "./dom.js";
 import { statusInfo } from "./status.js";
 
 export function button(label, { variant = "", onClick, type = "button", disabled = false, title } = {}) {
-  const cls = "button.btn" + (variant ? "." + variant : "");
-  return h(cls, { type, disabled, title, onclick: onClick }, label);
+  const selector = "button.btn" + (variant ? "." + variant : "");
+  return h(selector, { type, disabled, title, onclick: onClick }, label);
+}
+
+/**
+ * Button for the first cell of a clickable table row, so the row can be opened with the keyboard too.
+ * `rowId` lets keepFocus() find the button again after the table is redrawn.
+ */
+export function rowButton(label, { rowId, isSelected = false, onClick }) {
+  return h("button.row-button", {
+    type: "button",
+    dataset: { rowId: String(rowId) },
+    "aria-pressed": String(isSelected),
+    onclick: onClick,
+  }, label);
+}
+
+/** Runs redraw() and puts keyboard focus back on the same row, which would otherwise be lost. */
+export function keepFocus(host, redraw) {
+  const focusedElement = host.contains(document.activeElement) ? document.activeElement : null;
+  const focusedRowId = focusedElement?.dataset.rowId;
+  redraw();
+  if (focusedRowId === undefined) return;
+  const sameRow = [...host.querySelectorAll("[data-row-id]")].find((element) => element.dataset.rowId === focusedRowId);
+  if (sameRow) sameRow.focus();
 }
 
 export function badge(text, tone = "muted") {
@@ -38,13 +61,13 @@ export function card({ title, actions = [], body = [], className = "" } = {}) {
  */
 export function table({ columns, rows, empty = "Nothing here yet." }) {
   if (!rows || rows.length === 0) return emptyState(empty);
-  const head = h("tr", columns.map((c) => h("th", { style: c.align ? `text-align:${c.align}` : null }, c.label)));
-  const body = rows.map((row) =>
-    h("tr", columns.map((c) => {
-      const value = c.render ? c.render(row) : row[c.key];
-      return h("td", { style: c.align ? `text-align:${c.align}` : null }, value ?? "");
+  const headerRow = h("tr", columns.map((column) => h("th", { style: column.align ? `text-align:${column.align}` : null }, column.label)));
+  const bodyRows = rows.map((row) =>
+    h("tr", columns.map((column) => {
+      const cellValue = column.render ? column.render(row) : row[column.key];
+      return h("td", { style: column.align ? `text-align:${column.align}` : null }, cellValue ?? "");
     })));
-  return h("div.table-wrap", h("table.table", h("thead", head), h("tbody", body)));
+  return h("div.table-wrap", h("table.table", h("thead", headerRow), h("tbody", bodyRows)));
 }
 
 export function emptyState(text, hint) {
@@ -52,7 +75,7 @@ export function emptyState(text, hint) {
 }
 
 export function loading(text = "Loading...") {
-  return h("div.loading", h("span.spinner", { "aria-hidden": "true" }), text);
+  return h("div.loading", { role: "status" }, h("span.spinner", { "aria-hidden": "true" }), text);
 }
 
 export function errorBox(text, onRetry) {
@@ -63,49 +86,57 @@ export function errorBox(text, onRetry) {
 
 // ---- forms ------------------------------------------------------------------------------------
 
-let fieldCount = 0;
+let generatedFieldCount = 0;
 
-/** Label + control (+ optional hint). control = an input/select/textarea from below. */
+/**
+ * Label + control (+ optional hint). control = an input/select/textarea from below, or an element
+ * that contains one (the label then points at the control inside it).
+ */
 export function field(label, control, hint) {
-  const id = control.id || "f" + ++fieldCount;
-  control.id = id;
-  return h("div.field", h("label", { for: id }, label), control, hint ? h("small.muted", hint) : null);
+  const formControlSelector = "input, select, textarea";
+  const formControl = control.matches(formControlSelector) ? control : control.querySelector(formControlSelector) || control;
+  formControl.id = formControl.id || "f" + ++generatedFieldCount;
+  const hintElement = hint ? h("small.muted", { id: formControl.id + "-hint" }, hint) : null;
+  if (hintElement) formControl.setAttribute("aria-describedby", hintElement.id);
+  return h("div.field", h("label", { for: formControl.id }, label), control, hintElement);
 }
 
-export function input(attrs = {}) {
-  return h("input.input", { type: "text", ...attrs });
+export function input(attributes = {}) {
+  return h("input.input", { type: "text", ...attributes });
 }
 
-export function textarea(attrs = {}) {
-  return h("textarea.input", { rows: 4, ...attrs });
+export function textarea({ value = "", ...attributes } = {}) {
+  const textareaElement = h("textarea.input", { rows: 4, ...attributes });
+  textareaElement.value = value; // unlike <input>, a textarea ignores a value attribute
+  return textareaElement;
 }
 
 /** options: ["a", "b"] or [{ value, label }] */
-export function select(options, value, attrs = {}) {
-  const el = h("select.input", attrs,
-    options.map((o) => (typeof o === "string" ? h("option", { value: o }, o) : h("option", { value: o.value }, o.label))));
-  if (value != null) el.value = value;
-  return el;
+export function select(options, value, attributes = {}) {
+  const selectElement = h("select.input", attributes,
+    options.map((option) => (typeof option === "string" ? h("option", { value: option }, option) : h("option", { value: option.value }, option.label))));
+  if (value != null) selectElement.value = value;
+  return selectElement;
 }
 
 // ---- feedback -----------------------------------------------------------------------------------
 
-/** Popup message in the bottom-right corner, goes away after `ms`. tone: ok | warn | bad | muted */
-export function toast(text, tone = "ok", ms = 3500) {
-  let area = document.querySelector(".toast-area");
-  if (!area) {
-    area = h("div.toast-area", { "aria-live": "polite" });
-    document.body.appendChild(area);
+/** Popup message in the bottom-right corner, goes away after `durationMs`. tone: ok | warn | bad | muted */
+export function toast(text, tone = "ok", durationMs = 3500) {
+  let toastArea = document.querySelector(".toast-area");
+  if (!toastArea) {
+    toastArea = h("div.toast-area", { "aria-live": "polite" });
+    document.body.appendChild(toastArea);
   }
-  const el = h("div.toast." + tone, text);
-  area.appendChild(el);
-  setTimeout(() => el.remove(), ms);
+  const toastElement = h("div.toast." + tone, text);
+  toastArea.appendChild(toastElement);
+  setTimeout(() => toastElement.remove(), durationMs);
 }
 
 /** Yes/no dialog. Resolves true when the user confirms. */
 export function confirmDialog({ title, text, confirmLabel = "Confirm", danger = false }) {
   return new Promise((resolve) => {
-    const dialog = h("dialog.modal",
+    const dialog = h("dialog.modal", { "aria-label": title },
       h("h2", title),
       text ? h("p", text) : null,
       h("div.modal-actions",
@@ -121,7 +152,7 @@ export function confirmDialog({ title, text, confirmLabel = "Confirm", danger = 
 }
 
 /** 1234 -> "1.2 s", 87 -> "87 ms" */
-export function formatMs(ms) {
-  if (ms == null) return "";
-  return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms";
+export function formatMs(durationMs) {
+  if (durationMs == null) return "";
+  return durationMs >= 1000 ? (durationMs / 1000).toFixed(1) + " s" : Math.round(durationMs) + " ms";
 }

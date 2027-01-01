@@ -3,14 +3,14 @@
 // agreed with Group 4 (/api/questions) and Group 6 (/api/submissions). Test cases are executed via
 // /api/execute so results are real wherever the language module is integrated.
 import { store } from "../../js/dom.js";
-import { execute } from "../../js/api.js";
+import { execute, executeBatch } from "../../js/api.js";
 
 const QUESTIONS_KEY = "demo.questions";
 const SUBMISSIONS_KEY = "demo.submissions";
 
 // ---- starter questions (Group 4 schema) --------------------------------------------------------
 
-const SEED = [
+const STARTER_QUESTIONS = [
   {
     id: 1,
     title: "Sum of two numbers",
@@ -78,21 +78,21 @@ const SEED = [
 
 // ---- storage -----------------------------------------------------------------------------------
 
-function load(key, fallback) {
+function loadFromBrowser(key, fallback) {
   try {
-    const raw = store.get(key);
-    return raw ? JSON.parse(raw) : fallback;
+    const storedJson = store.get(key);
+    return storedJson ? JSON.parse(storedJson) : fallback;
   } catch {
     return fallback;
   }
 }
 
-const save = (key, value) => store.set(key, JSON.stringify(value));
-const questions = () => load(QUESTIONS_KEY, null) ?? (save(QUESTIONS_KEY, SEED), structuredClone(SEED));
-const submissions = () => load(SUBMISSIONS_KEY, []);
+const saveToBrowser = (key, value) => store.set(key, JSON.stringify(value));
+const loadQuestions = () => loadFromBrowser(QUESTIONS_KEY, null) ?? (saveToBrowser(QUESTIONS_KEY, STARTER_QUESTIONS), structuredClone(STARTER_QUESTIONS));
+const loadSubmissions = () => loadFromBrowser(SUBMISSIONS_KEY, []);
 const nextId = (items) => items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
-const ok = (data) => ({ ok: true, http: 200, data, error: null });
-const notFound = (what) => ({ ok: false, http: 404, data: null, error: `${what} not found` });
+const successResponse = (data) => ({ ok: true, http: 200, data, error: null });
+const notFoundResponse = (itemName) => ({ ok: false, http: 404, data: null, error: `${itemName} not found` });
 
 export function resetDemoData() {
   store.remove(QUESTIONS_KEY);
@@ -102,31 +102,34 @@ export function resetDemoData() {
 // ---- questions (Group 4 contract) --------------------------------------------------------------
 
 export function listQuestions({ include_archived = false } = {}) {
-  const rows = questions()
-    .filter((q) => include_archived || !q.is_archived)
-    .map(({ test_cases, ...rest }) => {
-      const hidden_test_count = (test_cases || []).filter((t) => t.is_hidden).length;
-      return { ...rest, test_case_count: (test_cases || []).length, hidden_test_count };
+  const rows = loadQuestions()
+    .filter((question) => include_archived || !question.is_archived)
+    .map(({ test_cases, ...summary }) => {
+      const hidden_test_count = (test_cases || []).filter((testCase) => testCase.is_hidden).length;
+      return { ...summary, test_case_count: (test_cases || []).length, hidden_test_count };
     });
-  return ok(rows);
+  return successResponse(rows);
 }
 
 export function getQuestion(id, { include_hidden = false } = {}) {
-  const found = questions().find((q) => q.id === Number(id));
-  if (!found) return notFound("Question");
-  const allTests = (found.test_cases || []).slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-  const hidden_test_count = allTests.filter((t) => t.is_hidden).length;
+  const match = loadQuestions().find((candidate) => candidate.id === Number(id));
+  if (!match) return notFoundResponse("Question");
+  const allTests = (match.test_cases || []).slice().sort((testCaseA, testCaseB) => (testCaseA.sort_order ?? 0) - (testCaseB.sort_order ?? 0));
+  const hidden_test_count = allTests.filter((testCase) => testCase.is_hidden).length;
   if (include_hidden) {
-    return ok({ ...structuredClone(found), test_cases: structuredClone(allTests), hidden_test_count });
+    return successResponse({ ...structuredClone(match), test_cases: structuredClone(allTests), hidden_test_count });
   }
-  const visible = allTests.filter((t) => !t.is_hidden);
-  return ok({ ...structuredClone(found), test_cases: structuredClone(visible), hidden_test_count });
+  const visible = allTests.filter((testCase) => !testCase.is_hidden);
+  return successResponse({ ...structuredClone(match), test_cases: structuredClone(visible), hidden_test_count });
 }
 
 export function saveQuestion(question) {
   const errors = [];
   if (!String(question.title ?? "").trim()) {
     errors.push({ field: "title", message: "Title is required." });
+  }
+  if (!String(question.description ?? "").trim()) {
+    errors.push({ field: "description", message: "Description is required." });
   }
   const maxMark = Number(question.max_mark);
   if (!Number.isInteger(maxMark) || maxMark <= 0) {
@@ -139,7 +142,7 @@ export function saveQuestion(question) {
     return { ok: false, http: 400, data: { errors }, error: errors[0].message };
   }
 
-  const all = questions();
+  const allQuestions = loadQuestions();
   const cleaned = {
     id: question.id ? Number(question.id) : null,
     title: String(question.title).trim(),
@@ -147,207 +150,216 @@ export function saveQuestion(question) {
     language: question.language,
     max_mark: maxMark,
     is_archived: Boolean(question.is_archived),
-    test_cases: question.test_cases.map((t, i) => ({
-      id: t.id ?? (i + 1),
-      stdin: String(t.stdin ?? ""),
-      expected_stdout: String(t.expected_stdout ?? ""),
-      is_hidden: Boolean(t.is_hidden),
-      sort_order: i + 1,
+    test_cases: question.test_cases.map((testCase, index) => ({
+      id: testCase.id ?? (index + 1),
+      stdin: String(testCase.stdin ?? ""),
+      expected_stdout: String(testCase.expected_stdout ?? ""),
+      is_hidden: Boolean(testCase.is_hidden),
+      sort_order: index + 1,
     })),
   };
   if (cleaned.id) {
-    const i = all.findIndex((q) => q.id === cleaned.id);
-    if (i < 0) return notFound("Question");
-    cleaned.is_archived = Boolean(all[i].is_archived);
-    all[i] = cleaned;
+    const index = allQuestions.findIndex((storedQuestion) => storedQuestion.id === cleaned.id);
+    if (index < 0) return notFoundResponse("Question");
+    cleaned.is_archived = Boolean(allQuestions[index].is_archived);
+    allQuestions[index] = cleaned;
   } else {
-    cleaned.id = nextId(all);
-    all.push(cleaned);
+    cleaned.id = nextId(allQuestions);
+    allQuestions.push(cleaned);
   }
-  save(QUESTIONS_KEY, all);
-  return ok(cleaned);
+  saveToBrowser(QUESTIONS_KEY, allQuestions);
+  return successResponse(cleaned);
 }
 
 export function archiveQuestion(id) {
-  const all = questions();
-  const q = all.find((item) => item.id === Number(id));
-  if (!q) return notFound("Question");
-  q.is_archived = true;
-  save(QUESTIONS_KEY, all);
-  return ok(structuredClone(q));
+  const allQuestions = loadQuestions();
+  const question = allQuestions.find((candidate) => candidate.id === Number(id));
+  if (!question) return notFoundResponse("Question");
+  question.is_archived = true;
+  saveToBrowser(QUESTIONS_KEY, allQuestions);
+  return successResponse(structuredClone(question));
 }
 
 export function unarchiveQuestion(id) {
-  const all = questions();
-  const q = all.find((item) => item.id === Number(id));
-  if (!q) return notFound("Question");
-  q.is_archived = false;
-  save(QUESTIONS_KEY, all);
-  return ok(structuredClone(q));
+  const allQuestions = loadQuestions();
+  const question = allQuestions.find((candidate) => candidate.id === Number(id));
+  if (!question) return notFoundResponse("Question");
+  question.is_archived = false;
+  saveToBrowser(QUESTIONS_KEY, allQuestions);
+  return successResponse(structuredClone(question));
 }
 
 export function deleteQuestion(id) {
-  save(QUESTIONS_KEY, questions().filter((q) => q.id !== Number(id)));
-  return ok(null);
+  saveToBrowser(QUESTIONS_KEY, loadQuestions().filter((question) => question.id !== Number(id)));
+  return successResponse(null);
 }
 
 // ---- running test cases ------------------------------------------------------------------------
 
 /** Compare outputs the way most judges do: ignore \r, trailing spaces and blank lines at the end. */
 export function sameOutput(actual, expected) {
-  const clean = (s) => String(s ?? "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd()).join("\n").trimEnd();
-  return clean(actual) === clean(expected);
+  const normalizeOutput = (text) => String(text ?? "").replace(/\r/g, "").split("\n").map((line) => line.trimEnd()).join("\n").trimEnd();
+  return normalizeOutput(actual) === normalizeOutput(expected);
 }
 
 /** Runs every test case (including hidden ones stored in demo DB). Returns rows matching Group 6's schema. */
 export async function runTests(question, language, source_code, onProgress) {
-  const full = questions().find((q) => q.id === Number(question.id)) || question;
-  const tests = (full.test_cases || []).slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  const fullQuestion = loadQuestions().find((candidate) => candidate.id === Number(question.id)) || question;
+  const orderedTestCases = (fullQuestion.test_cases || []).slice().sort((testCaseA, testCaseB) => (testCaseA.sort_order ?? 0) - (testCaseB.sort_order ?? 0));
   const results = [];
-  for (let i = 0; i < tests.length; i++) {
-    const test = tests[i];
-    const stdinVal = test.stdin ?? "";
-    const expectedVal = test.expected_stdout ?? "";
-    const run = await execute({ language, source_code, stdin: stdinVal + "\n" });
-    const passed = !run.mock && run.status === "success" && sameOutput(run.stdout, expectedVal);
+  if (!orderedTestCases.length) return results;
+
+  // If the backend has a batch endpoint (our Java module does), compile once and run all the
+  // tests in one request. If not, fall back to running them one at a time.
+  const inputs = orderedTestCases.map((testCase) => (testCase.stdin ?? "") + "\n");
+  const batch = await executeBatch({ language, source_code, inputs });
+  const batchResults = batch?.status === "compile_error" ? inputs.map(() => batch)
+    : batch?.results.length === inputs.length ? batch.results
+    : null;
+
+  for (let testCaseIndex = 0; testCaseIndex < orderedTestCases.length; testCaseIndex++) {
+    const testCase = orderedTestCases[testCaseIndex];
+    const testInput = testCase.stdin ?? "";
+    const expectedOutput = testCase.expected_stdout ?? "";
+    const executionResult = batchResults
+      ? batchResults[testCaseIndex]
+      : await execute({ language, source_code, stdin: inputs[testCaseIndex] });
+    const passed = !executionResult.mock && executionResult.status === "success" && sameOutput(executionResult.stdout, expectedOutput);
     results.push({
-      test_case_id: test.id,
-      test_index: i + 1,
+      test_case_id: testCase.id,
+      test_index: testCaseIndex + 1,
       passed,
-      execute_status: run.status,
-      exit_code: run.exit_code ?? null,
-      execution_time_ms: run.execution_time_ms ?? run.round_trip_ms ?? null,
-      visible_to_student: !test.is_hidden,
-      stdin: stdinVal,
-      expected_stdout: expectedVal,
-      actual_stdout: run.stdout ?? "",
-      stderr: run.stderr ?? "",
-      message: run.message ?? "",
-      mock: !!run.mock,
+      execute_status: executionResult.status,
+      exit_code: executionResult.exit_code ?? null,
+      execution_time_ms: executionResult.execution_time_ms ?? executionResult.round_trip_ms ?? null,
+      visible_to_student: !testCase.is_hidden,
+      stdin: testInput,
+      expected_stdout: expectedOutput,
+      actual_stdout: executionResult.stdout ?? "",
+      stderr: executionResult.stderr ?? "",
+      message: executionResult.message ?? "",
+      mock: !!executionResult.mock,
     });
-    if (onProgress) onProgress(results.length, tests.length);
+    if (onProgress) onProgress(results.length, orderedTestCases.length);
   }
   return results;
 }
 
 function summarize(results, maxMark = 10) {
-  const passed = results.filter((r) => r.passed).length;
+  const passed = results.filter((result) => result.passed).length;
   const total = results.length;
   const max_mark = Number(maxMark) > 0 ? Number(maxMark) : 10;
   const score = total > 0 ? Math.round((passed / total) * max_mark * 100) / 100 : 0;
-  const compileRow = results.find((r) => r.execute_status === "compile_error");
+  const compileErrorResult = results.find((result) => result.execute_status === "compile_error");
   let overall_status = "not_tested";
   if (total > 0) {
-    if (compileRow) overall_status = "compile_error";
-    else if (passed === total) overall_status = "passed";
-    else if (passed === 0 && results.some((r) => r.execute_status === "timeout")) overall_status = "timeout";
-    else if (passed === 0 && results.some((r) => r.execute_status === "runtime_error")) overall_status = "runtime_error";
-    else overall_status = passed > 0 ? "partial" : "failed";
+    if (compileErrorResult) overall_status = "compile_error";
+    else overall_status = "graded"; // same three values as Group 6's schema.sql
   }
   return {
     overall_status,
     passed,
     total,
     max_mark,
-    score: compileRow ? 0 : score,
-    compile_stderr: compileRow ? compileRow.stderr : "",
+    score: compileErrorResult ? 0 : score,
+    compile_stderr: compileErrorResult ? compileErrorResult.stderr : "",
   };
 }
 
 // ---- submissions (Group 6 SQLite schema) -------------------------------------------------------
 
 export async function submitSolution({ exercise, student_id, language, source_code }, onProgress) {
-  const fullQ = questions().find((q) => q.id === Number(exercise.id)) || exercise;
-  if (fullQ.is_archived) {
+  const fullQuestion = loadQuestions().find((candidate) => candidate.id === Number(exercise.id)) || exercise;
+  if (fullQuestion.is_archived) {
     return { ok: false, http: 400, data: null, error: "This question is archived and no longer accepts submissions." };
   }
-  const results = await runTests(fullQ, language, source_code, onProgress);
-  const all = submissions();
-  const qid = Number(fullQ.id);
-  const sid = String(student_id || "Student");
-  const attempt_number = all.filter(
-    (s) => (s.question_id ?? s.exercise_id) === qid && String(s.student_id ?? s.student ?? "").toLowerCase() === sid.toLowerCase()
+  const results = await runTests(fullQuestion, language, source_code, onProgress);
+  const allSubmissions = loadSubmissions();
+  const questionId = Number(fullQuestion.id);
+  const studentId = String(student_id || "Student");
+  const attempt_number = allSubmissions.filter(
+    (storedSubmission) => (storedSubmission.question_id ?? storedSubmission.exercise_id) === questionId && String(storedSubmission.student_id ?? storedSubmission.student ?? "").toLowerCase() === studentId.toLowerCase()
   ).length + 1;
-  const now = new Date().toISOString();
+  const submittedAt = new Date().toISOString();
   const submission = {
-    id: nextId(all),
-    student_id: sid,
-    question_id: qid,
-    exercise_title: fullQ.title,
+    id: nextId(allSubmissions),
+    student_id: studentId,
+    question_id: questionId,
+    exercise_title: fullQuestion.title,
     attempt_number,
     language,
     source_code,
-    ...summarize(results, fullQ.max_mark),
+    ...summarize(results, fullQuestion.max_mark),
     mark: null,
     feedback: "",
     review_status: "not_reviewed",
-    submitted_at: now,
-    graded_at: now,
+    submitted_at: submittedAt,
+    graded_at: submittedAt,
     reviewed_at: null,
     results,
   };
-  all.push(submission);
-  save(SUBMISSIONS_KEY, all);
+  allSubmissions.push(submission);
+  saveToBrowser(SUBMISSIONS_KEY, allSubmissions);
   return getSubmission(submission.id, { role: "student" });
 }
 
 export function listSubmissions({ student_id, question_id, status, latest_only, include_results } = {}) {
-  let rows = submissions()
-    .filter((s) => !question_id || (s.question_id ?? s.exercise_id) === Number(question_id))
-    .filter((s) => !student_id || String(s.student_id ?? s.student ?? "").toLowerCase() === String(student_id).toLowerCase())
-    .filter((s) => !status || s.overall_status === status)
-    .sort((a, b) => b.id - a.id);
+  let rows = loadSubmissions()
+    .filter((submission) => !question_id || (submission.question_id ?? submission.exercise_id) === Number(question_id))
+    .filter((submission) => !student_id || String(submission.student_id ?? submission.student ?? "").toLowerCase() === String(student_id).toLowerCase())
+    .filter((submission) => !status || submission.overall_status === status)
+    .sort((submissionA, submissionB) => submissionB.id - submissionA.id);
 
   if (latest_only === true || latest_only === "true") {
-    const seen = new Set();
-    rows = rows.filter((s) => {
-      const key = `${s.question_id ?? s.exercise_id}|${String(s.student_id ?? s.student ?? "").toLowerCase()}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
+    const seenKeys = new Set();
+    rows = rows.filter((submission) => {
+      const key = `${submission.question_id ?? submission.exercise_id}|${String(submission.student_id ?? submission.student ?? "").toLowerCase()}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
       return true;
     });
   }
   if (include_results === false || include_results === "false") {
-    rows = rows.map(({ results, ...rest }) => rest);
+    rows = rows.map(({ results, ...summary }) => summary);
   }
-  return ok(rows);
+  return successResponse(rows);
 }
 
 export function getSubmission(id, { role = "student" } = {}) {
-  const found = submissions().find((s) => s.id === Number(id));
-  if (!found) return notFound("Submission");
-  const copy = structuredClone(found);
-  if (role !== "lecturer" && Array.isArray(copy.results)) {
-    copy.results = copy.results.map((r) => (r.visible_to_student === false
-      ? { ...r, stdin: null, expected_stdout: null, actual_stdout: null }
-      : r));
+  const match = loadSubmissions().find((candidate) => candidate.id === Number(id));
+  if (!match) return notFoundResponse("Submission");
+  const visibleSubmission = structuredClone(match);
+  if (role !== "lecturer" && Array.isArray(visibleSubmission.results)) {
+    visibleSubmission.results = visibleSubmission.results.map((result) => (result.visible_to_student === false
+      ? { ...result, stdin: null, expected_stdout: null, actual_stdout: null, stderr: "" }
+      : result));
   }
-  return ok(copy);
+  return successResponse(visibleSubmission);
 }
 
 export async function rerunSubmission(id, onProgress) {
-  const all = submissions();
-  const sub = all.find((s) => s.id === Number(id));
-  if (!sub) return notFound("Submission");
-  const qid = sub.question_id ?? sub.exercise_id;
-  const question = questions().find((q) => q.id === qid);
+  const allSubmissions = loadSubmissions();
+  const submission = allSubmissions.find((candidate) => candidate.id === Number(id));
+  if (!submission) return notFoundResponse("Submission");
+  const questionId = submission.question_id ?? submission.exercise_id;
+  const question = loadQuestions().find((candidate) => candidate.id === questionId);
   if (!question) return { ok: false, http: 404, data: null, error: "The question was deleted" };
-  sub.results = await runTests(question, sub.language, sub.source_code, onProgress);
-  Object.assign(sub, summarize(sub.results, question.max_mark), { graded_at: new Date().toISOString() });
-  save(SUBMISSIONS_KEY, all);
-  return ok(sub);
+  submission.results = await runTests(question, submission.language, submission.source_code, onProgress);
+  Object.assign(submission, summarize(submission.results, question.max_mark), { graded_at: new Date().toISOString() });
+  saveToBrowser(SUBMISSIONS_KEY, allSubmissions);
+  return successResponse(submission);
 }
 
 export function saveFeedback(id, { mark, feedback }) {
-  const all = submissions();
-  const sub = all.find((s) => s.id === Number(id));
-  if (!sub) return notFound("Submission");
-  Object.assign(sub, {
+  const allSubmissions = loadSubmissions();
+  const submission = allSubmissions.find((candidate) => candidate.id === Number(id));
+  if (!submission) return notFoundResponse("Submission");
+  Object.assign(submission, {
     mark: mark ?? null,
     feedback: feedback ?? "",
     review_status: "reviewed",
     reviewed_at: new Date().toISOString(),
   });
-  save(SUBMISSIONS_KEY, all);
-  return ok(sub);
+  saveToBrowser(SUBMISSIONS_KEY, allSubmissions);
+  return successResponse(submission);
 }

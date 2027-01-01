@@ -5,98 +5,106 @@ import { h } from "../../js/dom.js";
 import { navigate } from "../../js/router.js";
 import { LANGUAGES } from "../../js/languages.js";
 import {
-  badge, button, card, confirmDialog, emptyState, errorBox, field, input, loading, select, textarea, toast,
+  badge, button, card, confirmDialog, emptyState, errorBox, field, input, keepFocus, loading, rowButton, select, textarea,
+  toast,
 } from "../../js/ui.js";
 import {
   archiveQuestion, dataMode, deleteQuestion, getQuestion, getSubmission, listQuestions, listSubmissions,
   resetDemoData, retestSubmission, saveFeedback, saveQuestion, unarchiveQuestion,
 } from "../shared/data.js";
-import { demoBanner, formatDate, languageBadge, resultsTable, submissionStatusBadge } from "../shared/results.js";
+import {
+  demoBanner, formatDate, languageBadge, resultsTable, submissionErrorSummary, submissionStatusBadge,
+} from "../shared/results.js";
 
 export default {
   render(container, params) {
-    const state = { gone: false };
+    const pageState = { gone: false };
     const activeTab = params.get("tab") === "submissions" ? "submissions" : "questions";
 
-    const top = h("div");
+    const bannerHost = h("div");
+    const tabLink = (tabId, label, href) =>
+      h("a.tab" + (activeTab === tabId ? ".active" : ""), { href, "aria-current": activeTab === tabId ? "page" : null }, label);
     const tabBar = h("div.subnav-bar",
-      h("div.tabs.page-tabs",
-        h("a.tab" + (activeTab === "questions" ? ".active" : ""), { href: "#/lecturer" }, "Questions & test cases"),
-        h("a.tab" + (activeTab === "submissions" ? ".active" : ""), { href: "#/lecturer?tab=submissions" }, "Submissions & grading")));
-    const body = h("div");
-    container.append(top, tabBar, body);
+      h("nav.tabs.page-tabs", { "aria-label": "Lecturer" },
+        tabLink("questions", "Questions & test cases", "#/lecturer"),
+        tabLink("submissions", "Submissions & grading", "#/lecturer?tab=submissions")));
+    const pageBody = h("div");
+    container.append(bannerHost, tabBar, pageBody);
 
-    dataMode().then((mode) => {
-      if (mode === "demo" && !state.gone) {
-        top.append(demoBanner(() => { resetDemoData(); toast("Demo data reset"); navigate("lecturer", { r: Date.now() }); }));
+    dataMode().then((currentMode) => {
+      if (currentMode === "demo" && !pageState.gone) {
+        bannerHost.append(demoBanner(() => { resetDemoData(); toast("Demo data reset"); navigate("lecturer", { r: Date.now() }); }));
       }
     });
 
-    if (activeTab === "submissions") renderSubmissionsTab(body, params, state);
-    else renderQuestionsTab(body, params, state);
+    if (activeTab === "submissions") renderSubmissionsTab(pageBody, params, pageState);
+    else renderQuestionsTab(pageBody, params, pageState);
 
-    return () => { state.gone = true; };
+    return () => { pageState.gone = true; };
   },
 };
 
-const studentIdOf = (s) => s.student_id ?? s.student ?? "Student";
-const questionIdOf = (s) => s.question_id ?? s.exercise_id;
-const attemptOf = (s) => s.attempt_number ?? s.attempt ?? 1;
+const studentIdOf = (submission) => submission.student_id ?? submission.student ?? "Student";
+const questionIdOf = (submission) => submission.question_id ?? submission.exercise_id;
+const attemptOf = (submission) => submission.attempt_number ?? submission.attempt ?? 1;
 
 function extractValidationErrors(data) {
-  const list = Array.isArray(data) ? data
+  const errorList = Array.isArray(data) ? data
     : Array.isArray(data?.errors) ? data.errors
     : Array.isArray(data?.detail) ? data.detail
     : [];
-  return list.filter((e) => e && typeof e.message === "string");
+  return errorList.filter((validationError) => validationError && typeof validationError.message === "string");
 }
 
 // ---- Page 4: Questions & test cases split-pane -------------------------------------------------
 
-function renderQuestionsTab(body, params, state) {
-  const newBtn = button("+ New question", { variant: "primary", onClick: () => openEditor(null) });
-  newBtn.classList.add("full-width-btn");
-  const showArchivedIn = h("input", { type: "checkbox", id: "show-archived" });
-  const showArchivedRow = h("label.inline-check.small-note", { for: "show-archived" }, showArchivedIn, " Show archived");
+function renderQuestionsTab(pageBody, params, pageState) {
+  const newQuestionButton = button("+ New question", { variant: "primary", onClick: () => openEditor(null) });
+  newQuestionButton.classList.add("full-width-btn");
+  const showArchivedCheckbox = h("input", { type: "checkbox", id: "show-archived" });
+  const showArchivedRow = h("label.inline-check.small-note", { for: "show-archived" }, showArchivedCheckbox, " Show archived");
   const listHost = h("div.side-list", loading("Loading questions..."));
   const editorHost = h("div.split-main", loading("Select a question..."));
 
-  body.append(
+  pageBody.append(
     h("div.split-pane",
-      h("aside.split-side.card", h("div.card-body", newBtn, showArchivedRow, listHost)),
+      h("aside.split-side.card", h("div.card-body", newQuestionButton, showArchivedRow, listHost)),
       editorHost));
 
-  let exercises = [];
+  let questions = [];
   let selectedId = params.get("edit") && params.get("edit") !== "new" ? Number(params.get("edit")) : null;
 
   function drawList() {
-    if (!exercises.length) {
+    if (!questions.length) {
       listHost.replaceChildren(emptyState("No questions yet.", "Click + New question to add one."));
       return;
     }
-    listHost.replaceChildren(...exercises.map((e) => {
-      const count = e.test_case_count ?? (e.test_cases || []).length;
-      const archived = Boolean(e.is_archived);
-      return h("button.side-item" + (e.id === selectedId ? ".active" : ""), {
+    keepFocus(listHost, () => listHost.replaceChildren(...questions.map((question) => {
+      // Group 4's list has no test cases and no count, so this can be unknown.
+      const testCaseCount = question.test_case_count ?? question.test_cases?.length ?? null;
+      const archived = Boolean(question.is_archived);
+      return h("button.side-item" + (question.id === selectedId ? ".active" : ""), {
         type: "button",
-        onclick: () => openEditor(e.id),
+        dataset: { rowId: String(question.id) },
+        "aria-current": question.id === selectedId ? "true" : null,
+        onclick: () => openEditor(question.id),
       },
-        h("strong.side-item-title", e.title),
+        h("strong.side-item-title", question.title),
         h("div.row",
-          languageBadge(e.language),
-          h("span.muted.small-note", `${count} test${count === 1 ? "" : "s"}`),
-          e.max_mark != null ? h("span.muted.small-note", `${e.max_mark}m`) : null,
+          languageBadge(question.language),
+          testCaseCount !== null ? h("span.muted.small-note", `${testCaseCount} test${testCaseCount === 1 ? "" : "s"}`) : null,
+          question.max_mark != null ? h("span.muted.small-note", `${question.max_mark}m`) : null,
           badge(archived ? "Archived" : "Active", archived ? "muted" : "ok")));
-    }));
+    })));
   }
 
   async function openEditor(id) {
     selectedId = id;
     drawList();
 
-    let ex;
+    let question;
     if (id == null) {
-      ex = {
+      question = {
         id: null,
         title: "",
         language: "java",
@@ -107,31 +115,34 @@ function renderQuestionsTab(body, params, state) {
       };
     } else {
       editorHost.replaceChildren(loading("Loading question..."));
-      const res = await getQuestion(id, { include_hidden: true });
-      if (state.gone) return;
-      if (!res.ok) {
-        editorHost.replaceChildren(errorBox("Could not load question: " + res.error, () => openEditor(id)));
+      const response = await getQuestion(id, { include_hidden: true });
+      if (pageState.gone || selectedId !== id) return; // another question was opened meanwhile
+      if (!response.ok) {
+        editorHost.replaceChildren(errorBox("Could not load question: " + response.error, () => openEditor(id)));
         return;
       }
-      ex = structuredClone(res.data);
-      if (!ex.test_cases || !ex.test_cases.length) {
-        ex.test_cases = [{ stdin: "", expected_stdout: "", is_hidden: false, sort_order: 1 }];
+      question = structuredClone(response.data);
+      if (!question.test_cases || !question.test_cases.length) {
+        question.test_cases = [{ stdin: "", expected_stdout: "", is_hidden: false, sort_order: 1 }];
       }
     }
 
-    const titleIn = input({ value: ex.title || "", placeholder: "e.g. Sum of two numbers" });
+    const titleInput = input({ value: question.title || "", placeholder: "e.g. Sum of two numbers" });
     // Group 4 & 6 v1: language must be one of the 10 lowercase API_SPEC §4 values (no "any")
-    const langOpts = LANGUAGES.map((l) => ({ value: l.id, label: l.name }));
-    const langSel = select(langOpts, ex.language || "java");
-    const maxMarkIn = input({
+    const languageOptions = LANGUAGES.map((language) => ({ value: language.id, label: language.name }));
+    const languageSelect = select(languageOptions, question.language || "java");
+    const maxMarkInput = input({
       type: "number",
       min: "1",
       step: "1",
-      value: ex.max_mark != null ? String(ex.max_mark) : "10",
+      value: question.max_mark != null ? String(question.max_mark) : "10",
       placeholder: "e.g. 10",
     });
-    const descIn = textarea({ value: ex.description || "", rows: 3, placeholder: "Describe the task and input/output format..." });
+    const descriptionInput = textarea({ value: question.description || "", rows: 3, placeholder: "Describe the task and input/output format..." });
 
+    const fieldControls = {
+      title: titleInput, language: languageSelect, max_mark: maxMarkInput, description: descriptionInput,
+    };
     const fieldErrors = {
       title: h("div.weak.small-note", { hidden: true }),
       language: h("div.weak.small-note", { hidden: true }),
@@ -142,97 +153,119 @@ function renderQuestionsTab(body, params, state) {
     };
 
     function clearFieldErrors() {
-      for (const el of Object.values(fieldErrors)) {
-        el.textContent = "";
-        el.hidden = true;
+      for (const errorElement of Object.values(fieldErrors)) {
+        errorElement.textContent = "";
+        errorElement.hidden = true;
+      }
+      for (const formControl of Object.values(fieldControls)) {
+        formControl.removeAttribute("aria-invalid");
+        formControl.removeAttribute("aria-describedby");
       }
     }
 
     function showFieldErrors(errors) {
       clearFieldErrors();
-      const generalMsgs = [];
-      for (const err of errors) {
-        const key = String(err.field || "").split(".")[0];
-        if (key && Object.hasOwn(fieldErrors, key) && key !== "general") {
-          const el = fieldErrors[key];
-          el.textContent = el.textContent ? `${el.textContent} · ${err.message}` : err.message;
-          el.hidden = false;
+      const generalMessages = [];
+      for (const validationError of errors) {
+        // Group 4 names test-case fields "test_cases[1].is_hidden" (counted from 0)
+        const [, fieldName = "", testCaseIndex] = /^(\w+)(?:\[(\d+)\])?/.exec(validationError.field || "") || [];
+        const message = testCaseIndex === undefined ? validationError.message
+          : `Test case ${Number(testCaseIndex) + 1}: ${validationError.field.split(".")[1] || ""} ${validationError.message}`;
+        if (fieldName && Object.hasOwn(fieldErrors, fieldName) && fieldName !== "general") {
+          const errorElement = fieldErrors[fieldName];
+          errorElement.textContent = errorElement.textContent ? `${errorElement.textContent} · ${message}` : message;
+          errorElement.hidden = false;
+          if (fieldControls[fieldName]) {
+            errorElement.id = fieldControls[fieldName].id + "-error";
+            fieldControls[fieldName].setAttribute("aria-invalid", "true");
+            fieldControls[fieldName].setAttribute("aria-describedby", errorElement.id);
+          }
         } else {
-          generalMsgs.push(err.field ? `${err.field}: ${err.message}` : err.message);
+          generalMessages.push(validationError.field ? `${validationError.field}: ${validationError.message}` : validationError.message);
         }
       }
-      if (generalMsgs.length) {
-        fieldErrors.general.textContent = generalMsgs.join(" · ");
+      if (generalMessages.length) {
+        fieldErrors.general.textContent = generalMessages.join(" · ");
         fieldErrors.general.hidden = false;
       }
+      const firstInvalidControl = Object.values(fieldControls).find((formControl) => formControl.hasAttribute("aria-invalid"));
+      if (firstInvalidControl) firstInvalidControl.focus();
     }
 
-    const rows = (ex.test_cases || [])
+    const testCaseRows = (question.test_cases || [])
       .slice()
-      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-      .map((t, i) => ({
-        id: t.id ?? null,
-        stdin: t.stdin ?? t.input ?? "",
-        expected_stdout: t.expected_stdout ?? t.expected_output ?? "",
-        is_hidden: Boolean(t.is_hidden ?? t.hidden),
-        sort_order: i + 1,
+      .sort((testCaseA, testCaseB) => (testCaseA.sort_order ?? 0) - (testCaseB.sort_order ?? 0))
+      .map((testCase, index) => ({
+        id: testCase.id ?? null,
+        stdin: testCase.stdin ?? testCase.input ?? "",
+        expected_stdout: testCase.expected_stdout ?? testCase.expected_output ?? "",
+        is_hidden: Boolean(testCase.is_hidden ?? testCase.hidden),
+        sort_order: index + 1,
       }));
 
-    const tbody = h("tbody");
+    const testCaseTableBody = h("tbody");
 
     function drawTestRows() {
-      tbody.replaceChildren(...rows.map((r, i) => {
-        const inBox = input({ value: r.stdin, placeholder: "stdin" });
-        inBox.classList.add("mono-input");
-        inBox.addEventListener("input", () => { r.stdin = inBox.value; });
+      testCaseTableBody.replaceChildren(...testCaseRows.map((testCase, index) => {
+        const stdinInput = input({ value: testCase.stdin, placeholder: "stdin", "aria-label": `Input for test case ${index + 1}` });
+        stdinInput.classList.add("mono-input");
+        stdinInput.addEventListener("input", () => { testCase.stdin = stdinInput.value; });
 
-        const outBox = input({ value: r.expected_stdout, placeholder: "expected stdout" });
-        outBox.classList.add("mono-input");
-        outBox.addEventListener("input", () => { r.expected_stdout = outBox.value; });
+        const expectedOutputInput = input({ value: testCase.expected_stdout, placeholder: "expected stdout", "aria-label": `Expected output for test case ${index + 1}` });
+        expectedOutputInput.classList.add("mono-input");
+        expectedOutputInput.addEventListener("input", () => { testCase.expected_stdout = expectedOutputInput.value; });
 
-        const visSel = select([
+        const visibilitySelect = select([
           { value: "yes", label: "Yes (sample)" },
           { value: "no", label: "No (hidden)" },
-        ], r.is_hidden ? "no" : "yes", (v) => { r.is_hidden = v === "no"; });
+        ], testCase.is_hidden ? "no" : "yes", {
+          "aria-label": `Test case ${index + 1} visible to students`,
+          onchange: (event) => { testCase.is_hidden = event.target.value === "no"; },
+        });
 
-        const rmBtn = button("Remove", {
+        const removeButton = button("Remove", {
           variant: "ghost",
           onClick: () => {
-            if (rows.length <= 1) return toast("Keep at least one test case", "warn");
-            rows.splice(i, 1);
+            if (testCaseRows.length <= 1) return toast("Keep at least one test case", "warn");
+            testCaseRows.splice(index, 1);
             drawTestRows();
+            addTestCaseButton.focus(); // the button that had the focus is gone
           },
         });
-        rmBtn.classList.add("link-danger");
+        removeButton.classList.add("link-danger");
+        removeButton.setAttribute("aria-label", `Remove test case ${index + 1}`);
 
         return h("tr",
-          h("td.muted", String(i + 1)),
-          h("td", inBox),
-          h("td", outBox),
-          h("td", visSel),
-          h("td.align-right", rmBtn));
+          h("td.muted", String(index + 1)),
+          h("td", stdinInput),
+          h("td", expectedOutputInput),
+          h("td", visibilitySelect),
+          h("td.align-right", removeButton));
       }));
     }
     drawTestRows();
 
-    const addTestBtn = button("+ Add test case", {
+    const addTestCaseButton = button("+ Add test case", {
       variant: "ghost",
       onClick: () => {
-        rows.push({ id: null, stdin: "", expected_stdout: "", is_hidden: true, sort_order: rows.length + 1 });
+        testCaseRows.push({ id: null, stdin: "", expected_stdout: "", is_hidden: true, sort_order: testCaseRows.length + 1 });
         drawTestRows();
       },
     });
 
-    async function persist() {
+    async function validateAndSaveQuestion() {
       clearFieldErrors();
       const localErrors = [];
-      const title = titleIn.value.trim();
+      const title = titleInput.value.trim();
       if (!title) localErrors.push({ field: "title", message: "Please enter a question title." });
-      const maxMark = Number(maxMarkIn.value.trim());
+      if (!descriptionInput.value.trim()) {
+        localErrors.push({ field: "description", message: "Please describe the task." });
+      }
+      const maxMark = Number(maxMarkInput.value.trim());
       if (!Number.isInteger(maxMark) || maxMark <= 0) {
         localErrors.push({ field: "max_mark", message: "Max mark must be a positive whole number." });
       }
-      if (!rows.length) {
+      if (!testCaseRows.length) {
         localErrors.push({ field: "test_cases", message: "Add at least one test case." });
       }
       if (localErrors.length) {
@@ -241,41 +274,43 @@ function renderQuestionsTab(body, params, state) {
       }
 
       const payload = {
-        id: ex.id,
+        id: question.id,
         title,
-        language: langSel.value,
+        language: languageSelect.value,
         max_mark: maxMark,
-        description: descIn.value.trim(),
-        is_archived: Boolean(ex.is_archived),
-        test_cases: rows.map((r, i) => ({
-          ...(r.id != null ? { id: r.id } : {}),
-          stdin: r.stdin,
-          expected_stdout: r.expected_stdout,
-          is_hidden: Boolean(r.is_hidden),
-          sort_order: i + 1,
+        description: descriptionInput.value.trim(),
+        is_archived: Boolean(question.is_archived),
+        test_cases: testCaseRows.map((testCase, index) => ({
+          ...(testCase.id != null ? { id: testCase.id } : {}),
+          stdin: testCase.stdin,
+          expected_stdout: testCase.expected_stdout,
+          is_hidden: Boolean(testCase.is_hidden),
+          sort_order: index + 1,
         })),
       };
-      const saved = await saveQuestion(payload);
-      if (state.gone) return;
-      if (!saved.ok) {
-        const errs = extractValidationErrors(saved.data);
-        if (errs.length) showFieldErrors(errs);
-        return toast("Could not save: " + (errs[0]?.message || saved.error), "bad");
+      saveButton.disabled = true; // a double click would create the question twice
+      const saveResponse = await saveQuestion(payload);
+      saveButton.disabled = false;
+      if (pageState.gone) return;
+      if (!saveResponse.ok) {
+        const validationErrors = extractValidationErrors(saveResponse.data);
+        if (validationErrors.length) showFieldErrors(validationErrors);
+        return toast("Could not save: " + (validationErrors[0]?.message || saveResponse.error), "bad");
       }
-      toast(ex.id ? "Question updated" : "Question created");
-      await reload(saved.data?.id ?? ex.id);
+      toast(question.id ? "Question updated" : "Question created");
+      await reloadQuestions(saveResponse.data?.id ?? question.id);
     }
 
-    const archiveBtn = ex.id
-      ? button(ex.is_archived ? "Unarchive question" : "Archive question", {
+    const archiveButton = question.id
+      ? button(question.is_archived ? "Unarchive question" : "Archive question", {
           variant: "ghost",
           onClick: async () => {
-            const action = ex.is_archived ? unarchiveQuestion : archiveQuestion;
-            const res = await action(ex.id);
-            if (state.gone) return;
-            if (!res.ok) return toast("Could not update archive status: " + res.error, "bad");
-            toast(ex.is_archived ? "Question unarchived" : "Question archived");
-            await reload(ex.id);
+            const action = question.is_archived ? unarchiveQuestion : archiveQuestion;
+            const response = await action(question.id);
+            if (pageState.gone) return;
+            if (!response.ok) return toast("Could not update archive status: " + response.error, "bad");
+            toast(question.is_archived ? "Question unarchived" : "Question archived");
+            await reloadQuestions(question.id);
           },
         })
       : null;
@@ -283,253 +318,256 @@ function renderQuestionsTab(body, params, state) {
     // Group 4's question service uses an archive-first policy and refuses DELETE (HTTP 405),
     // so only show the Delete button in local demo mode.
     const isDemo = (await dataMode()) === "demo";
-    if (state.gone) return;
-    const delBtn = ex.id && isDemo
+    if (pageState.gone) return;
+    const deleteButton = question.id && isDemo
       ? button("Delete question", {
           variant: "ghost",
           onClick: async () => {
-            const yes = await confirmDialog({
-              title: `Delete "${ex.title}"?`,
+            const isConfirmed = await confirmDialog({
+              title: `Delete "${question.title}"?`,
               text: "Permanent deletion is only allowed if no submissions reference this question. Use Archive instead to keep existing submissions intact.",
               confirmLabel: "Delete",
               danger: true,
             });
-            if (!yes) return;
-            const d = await deleteQuestion(ex.id);
-            if (!d.ok) return toast("Could not delete: " + d.error, "bad");
+            if (!isConfirmed) return;
+            const deleteResponse = await deleteQuestion(question.id);
+            if (!deleteResponse.ok) return toast("Could not delete: " + deleteResponse.error, "bad");
             toast("Question deleted");
-            await reload(null);
+            await reloadQuestions(null);
           },
         })
       : null;
-    if (delBtn) delBtn.classList.add("btn-danger-outline");
+    if (deleteButton) deleteButton.classList.add("btn-danger-outline");
 
-    const saveBtn = button(ex.id ? "Save changes" : "Create question", { variant: "primary", onClick: persist });
+    const saveButton = button(question.id ? "Save changes" : "Create question", { variant: "primary", onClick: validateAndSaveQuestion });
 
     editorHost.replaceChildren(
-      card(
-        ex.is_archived
+      card({ body: [
+        question.is_archived
           ? h("div.row", badge("Archived", "muted"), h("span.muted.small-note", "Archived questions are hidden from new student submissions."))
           : null,
         h("div.two-cols",
-          field("Title", h("div", titleIn, fieldErrors.title)),
-          field("Required language", h("div", langSel, fieldErrors.language))),
-        field("Max mark (positive integer, equal weight per test)", h("div", maxMarkIn, fieldErrors.max_mark)),
-        field("Description shown to students", h("div", descIn, fieldErrors.description)),
+          field("Title", h("div", titleInput, fieldErrors.title)),
+          field("Required language", h("div", languageSelect, fieldErrors.language))),
+        field("Max mark (positive integer, equal weight per test)", h("div", maxMarkInput, fieldErrors.max_mark)),
+        field("Description shown to students", h("div", descriptionInput, fieldErrors.description)),
         h("div.section-head",
-          h("h3", "Test cases"),
-          addTestBtn),
+          h("h2.detail-sub-title", "Test cases"),
+          addTestCaseButton),
         fieldErrors.test_cases,
         h("div.table-wrap",
           h("table.tbl",
             h("thead", h("tr",
               h("th", "#"), h("th", "Input (stdin)"), h("th", "Expected stdout"),
-              h("th", "Visible to students"), h("th", ""))),
-            tbody)),
+              h("th", "Visible to students"), h("th", { "aria-label": "Actions" }))),
+            testCaseTableBody)),
         fieldErrors.general,
         h("div.form-actions.editor-footer",
-          delBtn,
-          archiveBtn,
+          deleteButton,
+          archiveButton,
           h("span.spacer"),
-          saveBtn)));
+          saveButton),
+      ] }));
   }
 
-  async function reload(selectAfter) {
-    const res = await listQuestions({ include_archived: showArchivedIn.checked });
-    if (state.gone) return;
-    if (!res.ok) {
-      listHost.replaceChildren(errorBox("Could not load questions: " + res.error, () => reload(selectAfter)));
+  async function reloadQuestions(selectAfter) {
+    const response = await listQuestions({ include_archived: showArchivedCheckbox.checked });
+    if (pageState.gone) return;
+    if (!response.ok) {
+      listHost.replaceChildren(errorBox("Could not load questions: " + response.error, () => reloadQuestions(selectAfter)));
       return;
     }
-    exercises = res.data || [];
-    if (!exercises.length) {
+    questions = response.data || [];
+    if (!questions.length) {
       selectedId = null;
       drawList();
       openEditor(null);
       return;
     }
-    const target = selectAfter && exercises.some((e) => e.id === selectAfter) ? selectAfter
-      : selectedId && exercises.some((e) => e.id === selectedId) ? selectedId : exercises[0].id;
-    openEditor(target);
+    const questionToOpen = selectAfter && questions.some((question) => question.id === selectAfter) ? selectAfter
+      : selectedId && questions.some((question) => question.id === selectedId) ? selectedId : questions[0].id;
+    openEditor(questionToOpen);
   }
 
-  showArchivedIn.addEventListener("change", () => reload(selectedId));
-  reload(selectedId);
+  showArchivedCheckbox.addEventListener("change", () => reloadQuestions(selectedId));
+  reloadQuestions(selectedId);
 }
 
 // ---- Page 3: Submissions & grading split-pane --------------------------------------------------
 
-function renderSubmissionsTab(body, params, state) {
-  const exFilter = select([{ value: "", label: "All exercises" }], params.get("exercise") || "");
-  const showFilter = select([
+function renderSubmissionsTab(pageBody, params, pageState) {
+  const exerciseFilter = select([{ value: "", label: "All exercises" }], params.get("exercise") || "");
+  const attemptFilter = select([
     { value: "latest", label: "Latest attempt only" },
     { value: "all", label: "All attempts" },
-  ], "latest");
+  ], params.get("submission") ? "all" : "latest"); // a direct link may point at an older attempt
   const listHost = h("div", loading("Loading submissions..."));
   const reviewHost = h("div.split-main", emptyState("Select a submission to review."));
 
-  body.append(
-    h("div.split-pane",
+  pageBody.append(
+    h("div.split-pane.split-submissions",
       h("aside.split-side.card",
         h("div.card-body",
           h("div.two-cols.compact-filters",
-            field("Exercise", exFilter),
-            field("Show", showFilter)),
+            field("Exercise", exerciseFilter),
+            field("Show", attemptFilter)),
           listHost)),
       reviewHost));
 
-  let allSubs = [];
-  let exTitles = new Map();
+  let submissions = [];
+  let exerciseTitles = new Map();
   let selectedId = params.get("submission") ? Number(params.get("submission")) : null;
 
   function drawList() {
-    if (!allSubs.length) {
+    if (!submissions.length) {
       listHost.replaceChildren(emptyState("No submissions yet.", "Students submit solutions from the Exercises tab."));
       reviewHost.replaceChildren(emptyState("No submission selected."));
       return;
     }
-    if (!allSubs.some((s) => s.id === selectedId)) selectedId = allSubs[0].id;
+    if (!submissions.some((submission) => submission.id === selectedId)) selectedId = submissions[0].id;
 
-    const tbl = h("table.tbl.clickable-rows.compact-tbl",
+    const submissionsTable = h("table.tbl.clickable-rows.compact-tbl",
       h("thead", h("tr", h("th", "Student"), h("th", "Submitted"), h("th", "Tests"), h("th", "Feedback"))),
-      h("tbody", ...allSubs.map((s) => {
-        const active = s.id === selectedId;
-        const reviewed = s.review_status === "reviewed" || !!s.feedback || s.mark != null;
-        return h("tr" + (active ? ".active-row" : ""), {
-          onclick: () => { selectedId = s.id; drawList(); },
+      h("tbody", ...submissions.map((submission) => {
+        const isSelected = submission.id === selectedId;
+        const reviewed = submission.review_status === "reviewed" || !!submission.feedback || submission.mark != null;
+        return h("tr" + (isSelected ? ".active-row" : ""), {
+          onclick: () => { selectedId = submission.id; drawList(); },
         },
-          h("td", active ? h("strong", studentIdOf(s)) : studentIdOf(s)),
-          h("td.muted", formatDate(s.submitted_at)),
-          h("td", submissionStatusBadge(s, { short: true })),
+          h("td", rowButton(studentIdOf(submission), { rowId: submission.id, isSelected })),
+          h("td.muted", formatDate(submission.submitted_at)),
+          h("td", submissionStatusBadge(submission, { short: true })),
           h("td.muted", reviewed ? "Reviewed" : "To review"));
       })));
 
-    listHost.replaceChildren(h("div.table-wrap", tbl));
+    keepFocus(listHost, () => listHost.replaceChildren(h("div.table-wrap", submissionsTable)));
     loadReview(selectedId);
   }
 
   async function loadReview(id) {
     reviewHost.replaceChildren(loading("Loading submission..."));
-    const res = await getSubmission(id, { role: "lecturer" });
-    if (state.gone || selectedId !== id) return;
-    if (!res.ok) {
-      reviewHost.replaceChildren(errorBox("Could not load submission: " + res.error, () => loadReview(id)));
+    const response = await getSubmission(id, { role: "lecturer" });
+    if (pageState.gone || selectedId !== id) return;
+    if (!response.ok) {
+      reviewHost.replaceChildren(errorBox("Could not load submission: " + response.error, () => loadReview(id)));
       return;
     }
-    drawReview(res.data);
+    drawReview(response.data);
   }
 
-  function drawReview(sub) {
-    const results = sub.results || [];
-    const passed = sub.passed ?? results.filter((r) => r.passed).length;
-    const total = sub.total ?? results.length;
-    const maxMark = sub.max_mark ?? 100;
-    const suggested = sub.score != null ? sub.score : (total ? Math.round((passed / total) * maxMark * 10) / 10 : 0);
+  function drawReview(submission) {
+    const results = submission.results || [];
+    const passed = submission.passed ?? results.filter((result) => result.passed).length;
+    const total = submission.total ?? results.length;
+    const maxMark = submission.max_mark ?? 100;
+    const suggested = submission.score != null ? submission.score : (total ? Math.round((passed / total) * maxMark * 10) / 10 : 0);
 
     const resultsHost = h("div", resultsTable(results, { showHidden: true }));
-    const runMeta = h("span.muted", `Last run ${formatDate(sub.graded_at || sub.submitted_at)} · ${passed} of ${total} passed`);
+    const runMeta = h("span.muted", `Last run ${formatDate(submission.graded_at || submission.submitted_at)} · ${passed} of ${total} passed`);
 
-    const rerunBtn = button("Run tests again", {
+    const rerunButton = button("Run tests again", {
       variant: "ghost",
       onClick: async () => {
-        rerunBtn.disabled = true;
-        rerunBtn.textContent = "Running...";
-        const res = await retestSubmission(sub.id, (done, tot) => {
-          rerunBtn.textContent = `Running (${done}/${tot})...`;
+        rerunButton.disabled = true;
+        rerunButton.textContent = "Running...";
+        const response = await retestSubmission(submission.id, (completedCount, totalCount) => {
+          rerunButton.textContent = `Running (${completedCount}/${totalCount})...`;
         });
-        rerunBtn.disabled = false;
-        rerunBtn.textContent = "Run tests again";
-        if (state.gone) return;
-        if (!res.ok) return toast("Could not re-run: " + res.error, "bad");
-        const row = allSubs.find((s) => s.id === sub.id);
-        if (row) Object.assign(row, res.data);
+        rerunButton.disabled = false;
+        rerunButton.textContent = "Run tests again";
+        if (pageState.gone) return;
+        if (!response.ok) return toast("Could not re-run: " + response.error, "bad");
+        const submissionRow = submissions.find((candidate) => candidate.id === submission.id);
+        if (submissionRow) Object.assign(submissionRow, response.data);
         toast("Tests re-run");
         drawList();
       },
     });
 
-    const fbIn = textarea({ value: sub.feedback || "", rows: 3, placeholder: "Write feedback" });
-    const markIn = input({
+    const feedbackInput = textarea({ value: submission.feedback || "", rows: 3, placeholder: "Write feedback" });
+    const markInput = input({
       type: "number",
       step: "any",
       min: "0",
       max: String(maxMark),
-      value: sub.mark != null ? String(sub.mark) : String(suggested),
+      value: submission.mark != null ? String(submission.mark) : String(suggested),
       placeholder: `0 – ${maxMark}`,
     });
-    markIn.classList.add("mark-input");
+    markInput.classList.add("mark-input");
 
-    const saveBtn = button("Save feedback", {
+    const saveButton = button("Save feedback", {
       variant: "primary",
       onClick: async () => {
-        const val = markIn.value.trim();
-        const num = val === "" ? null : Number(val);
-        if (num != null && (!Number.isFinite(num) || num < 0 || num > maxMark)) {
+        const markText = markInput.value.trim();
+        const markValue = markText === "" ? null : Number(markText);
+        if (markValue != null && (!Number.isFinite(markValue) || markValue < 0 || markValue > maxMark)) {
           return toast(`Mark must be between 0 and ${maxMark}`, "warn");
         }
-        saveBtn.disabled = true;
-        const res = await saveFeedback(sub.id, { mark: num, feedback: fbIn.value.trim() });
-        saveBtn.disabled = false;
-        if (state.gone) return;
-        if (!res.ok) return toast("Could not save feedback: " + res.error, "bad");
-        const row = allSubs.find((s) => s.id === sub.id);
-        if (row) Object.assign(row, res.data);
+        saveButton.disabled = true;
+        const response = await saveFeedback(submission.id, { mark: markValue, feedback: feedbackInput.value.trim() });
+        saveButton.disabled = false;
+        if (pageState.gone) return;
+        if (!response.ok) return toast("Could not save feedback: " + response.error, "bad");
+        const submissionRow = submissions.find((candidate) => candidate.id === submission.id);
+        if (submissionRow) Object.assign(submissionRow, response.data);
         toast("Feedback saved");
         drawList();
       },
     });
 
-    const qid = questionIdOf(sub);
-    const exTitle = sub.exercise_title || exTitles.get(qid) || `Question #${qid}`;
-    const title = `${studentIdOf(sub)} · ${exTitle} · attempt ${attemptOf(sub)}`;
+    const questionId = questionIdOf(submission);
+    const exerciseTitle = submission.exercise_title || exerciseTitles.get(questionId) || `Question #${questionId}`;
+    const title = `${studentIdOf(submission)} · ${exerciseTitle} · attempt ${attemptOf(submission)}`;
 
     reviewHost.replaceChildren(
-      card(
+      card({ body: [
         h("div.detail-head",
           h("h2.detail-title", title),
-          languageBadge(sub.language)),
+          languageBadge(submission.language)),
         h("div.muted.small-note", "Submitted code (read-only)"),
-        h("pre.console.snippet", sub.source_code || ""),
+        h("pre.console.snippet", { tabindex: "0", "aria-label": "Submitted code" }, submission.source_code || ""),
+        submissionErrorSummary(submission, { showHidden: true }),
         h("div.test-results-box",
-          h("div.section-head", runMeta, rerunBtn),
+          h("div.section-head", runMeta, rerunButton),
           resultsHost),
-        field("Feedback to student", fbIn),
+        field("Feedback to student", feedbackInput),
         h("div.grade-row",
-          field(`Mark (out of ${maxMark})`, h("div.row", markIn, h("span.muted.small-note", `Suggested from tests: ${suggested}`))),
+          field(`Mark (out of ${maxMark})`, h("div.row", markInput, h("span.muted.small-note", `Suggested from tests: ${suggested}`))),
           h("span.spacer"),
-          saveBtn)));
+          saveButton),
+      ] }));
   }
 
   async function loadSubmissions() {
     listHost.replaceChildren(loading("Loading submissions..."));
-    const filter = {
-      latest_only: showFilter.value === "latest",
+    const submissionFilter = {
+      latest_only: attemptFilter.value === "latest",
       include_results: false,
     };
-    if (exFilter.value) filter.question_id = exFilter.value;
-    const subRes = await listSubmissions(filter);
-    if (state.gone) return;
-    if (!subRes.ok) {
-      listHost.replaceChildren(errorBox("Could not load submissions: " + subRes.error, loadSubmissions));
+    if (exerciseFilter.value) submissionFilter.question_id = exerciseFilter.value;
+    const submissionsResponse = await listSubmissions(submissionFilter);
+    if (pageState.gone) return;
+    if (!submissionsResponse.ok) {
+      listHost.replaceChildren(errorBox("Could not load submissions: " + submissionsResponse.error, loadSubmissions));
       return;
     }
-    allSubs = subRes.data || [];
+    submissions = submissionsResponse.data || [];
     drawList();
   }
 
-  async function init() {
-    const exRes = await listQuestions({ include_archived: true });
-    if (state.gone) return;
-    exTitles = new Map((exRes.data || []).map((e) => [e.id, e.title]));
-    const wantedEx = params.get("exercise") || "";
-    exFilter.replaceChildren(
+  async function loadPage() {
+    const questionsResponse = await listQuestions({ include_archived: true });
+    if (pageState.gone) return;
+    exerciseTitles = new Map((questionsResponse.data || []).map((question) => [question.id, question.title]));
+    const requestedExerciseId = params.get("exercise") || "";
+    exerciseFilter.replaceChildren(
       h("option", { value: "" }, "All exercises"),
-      ...(exRes.data || []).map((e) => h("option", { value: String(e.id) }, e.title)));
-    exFilter.value = wantedEx;
+      ...(questionsResponse.data || []).map((question) => h("option", { value: String(question.id) }, question.title)));
+    exerciseFilter.value = requestedExerciseId;
     await loadSubmissions();
   }
 
-  exFilter.addEventListener("change", loadSubmissions);
-  showFilter.addEventListener("change", loadSubmissions);
-  init();
+  exerciseFilter.addEventListener("change", loadSubmissions);
+  attemptFilter.addEventListener("change", loadSubmissions);
+  loadPage();
 }

@@ -14,67 +14,95 @@ import { createEditor } from "./editor.js";
 import { languageById, fileNameFor } from "./languages.js";
 import { execute } from "./api.js";
 import { statusInfo } from "./status.js";
+import { errorSummary, explainResult, linesToHighlight } from "./error-display.js";
 import { button, badge, formatMs, toast } from "./ui.js";
 
 export function createCodePanel(host, options = {}) {
-  let lang = languageById(options.language || "java");
+  let selectedLanguage = languageById(options.language || "java");
   const showStdin = options.stdin !== false;
 
   const fileName = h("span.filename", "");
   const editorHost = h("div.editor-host", { style: `min-height:${options.height || 260}px` });
-  const stdinBox = h("textarea.input.code-panel-stdin", { rows: 2, placeholder: "Input for the program (optional)" });
+  const stdinBox = h("textarea.input.code-panel-stdin", { rows: 2, placeholder: "Input for the program (optional)", "aria-label": "Input for the program (optional)" });
   const resultLine = h("div.code-panel-result", { "aria-live": "polite" });
-  const output = h("pre.console", { hidden: true });
+  const errorHost = h("div");
+  const outputConsole = h("pre.console", { hidden: true, tabindex: "0", "aria-label": "Program output" });
 
-  const runBtn = button("Run", { variant: options.onSubmit ? "ghost" : "primary", onClick: () => run() });
-  const submitBtn = options.onSubmit
+  const runButton = button("Run", { variant: options.onSubmit ? "ghost" : "primary", onClick: () => run() });
+  const submitButton = options.onSubmit
     ? button(options.submitLabel || "Submit", { variant: "primary", onClick: () => submit() })
     : null;
 
-  const panel = h("section.card.code-panel",
-    h("div.card-head", fileName, h("span.muted", lang.name), h("span.spacer"), runBtn, submitBtn),
+  const panel = h("section.card.code-panel", { "aria-label": "Code editor" },
+    h("div.card-head", fileName, h("span.muted", selectedLanguage.name), h("span.spacer"),
+      h("span.editor-key-hint", "Esc, Tab: leave editor"), runButton, submitButton),
     editorHost,
     showStdin ? stdinBox : null,
     resultLine,
-    output);
+    errorHost,
+    outputConsole);
   host.appendChild(panel);
 
   const editor = createEditor(editorHost, {
-    value: options.code ?? lang.template,
-    mode: lang.mode,
+    value: options.code ?? selectedLanguage.template,
+    mode: selectedLanguage.mode,
     onRun: () => run(),
-    onChange: () => { fileName.textContent = fileNameFor(lang, editor.getValue()); },
+    onChange: () => {
+      editor.clearMarks();
+      fileName.textContent = fileNameFor(selectedLanguage, editor.getValue());
+      if (options.onChange) options.onChange(editor.getValue());
+    },
   });
-  fileName.textContent = fileNameFor(lang, editor.getValue());
+  fileName.textContent = fileNameFor(selectedLanguage, editor.getValue());
   setTimeout(() => editor.refresh(), 0);
 
-  function setBusy(busy) {
-    runBtn.disabled = busy;
-    if (submitBtn) submitBtn.disabled = busy;
+  function setBusy(isBusy) {
+    runButton.disabled = isBusy;
+    if (submitButton) submitButton.disabled = isBusy;
   }
 
-  async function run() {
+  /** Shows Group 8's explanation of a failed run and highlights its lines in the editor. */
+  function showErrors(result) {
+    const { diagnostics, errorOutput } = explainResult(result, selectedLanguage.id);
+    // Without error output (e.g. a timeout) the result line above already says everything.
+    const summary = errorOutput && errorSummary(result, selectedLanguage.id, { onGoToLine: editor.goTo });
+    errorHost.replaceChildren(...(summary ? [summary] : []));
+    editor.markLines(linesToHighlight(diagnostics, result.status));
+  }
+
+  let currentRun = null;
+
+  /** Runs the code. Asking again while it is still running gives back the same run. */
+  function run() {
+    if (!currentRun) currentRun = startRun().finally(() => { currentRun = null; });
+    return currentRun;
+  }
+
+  async function startRun() {
     setBusy(true);
+    editor.clearMarks();
+    errorHost.replaceChildren();
     resultLine.replaceChildren(badge("Running", "running"));
-    const result = await execute({ language: lang.id, source_code: editor.getValue(), stdin: stdinBox.value });
+    const result = await execute({ language: selectedLanguage.id, source_code: editor.getValue(), stdin: stdinBox.value });
     setBusy(false);
 
     const { label, tone } = statusInfo(result.status);
     resultLine.replaceChildren(badge(label, tone), " ",
       h("span.muted", [result.message, result.round_trip_ms ? formatMs(result.round_trip_ms) : ""].filter(Boolean).join(" · ")));
-    const text = [result.stdout, result.stderr].filter(Boolean).join("\n");
-    output.hidden = !text;
-    output.textContent = text;
-    output.classList.toggle("stderr", result.status !== "success" && !!result.stderr);
+    const consoleText = [result.stdout, result.stderr].filter(Boolean).join("\n");
+    outputConsole.hidden = !consoleText;
+    outputConsole.textContent = consoleText;
+    outputConsole.classList.toggle("stderr", result.status !== "success" && !!result.stderr);
+    showErrors(result);
     return result;
   }
 
   async function submit() {
     setBusy(true);
     try {
-      await options.onSubmit(editor.getValue(), lang.id);
-    } catch (err) {
-      toast("Could not submit: " + (err && err.message ? err.message : err), "bad");
+      await options.onSubmit(editor.getValue(), selectedLanguage.id);
+    } catch (error) {
+      toast("Could not submit: " + (error && error.message ? error.message : error), "bad");
     } finally {
       setBusy(false);
     }
@@ -82,15 +110,17 @@ export function createCodePanel(host, options = {}) {
 
   return {
     run,
+    showErrors,
+    goToLine: (line, column) => editor.goTo(line, column),
     getCode: () => editor.getValue(),
     setCode: (code) => editor.setValue(code),
     getStdin: () => stdinBox.value,
-    setStdin: (text) => { stdinBox.value = text; },
-    setLanguage(id) {
-      lang = languageById(id);
-      editor.setMode(lang.mode);
-      panel.querySelector(".card-head .muted").textContent = lang.name;
-      fileName.textContent = fileNameFor(lang, editor.getValue());
+    setStdin: (stdinText) => { stdinBox.value = stdinText; },
+    setLanguage(languageId) {
+      selectedLanguage = languageById(languageId);
+      editor.setMode(selectedLanguage.mode);
+      panel.querySelector(".card-head .muted").textContent = selectedLanguage.name;
+      fileName.textContent = fileNameFor(selectedLanguage, editor.getValue());
     },
     destroy: () => panel.remove(),
   };

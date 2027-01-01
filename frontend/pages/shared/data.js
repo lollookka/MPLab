@@ -24,18 +24,22 @@ let modePromise = null;
 /** "api" or "demo" */
 export function dataMode() {
   if (!modePromise) {
-    const forced = (window.MPLAB_ENV || {}).demoData;
-    if (forced === true) modePromise = Promise.resolve("demo");
-    else if (forced === false) modePromise = Promise.resolve("api");
+    const forcedDemoMode = (window.MPLAB_ENV || {}).demoData;
+    if (forcedDemoMode === true) modePromise = Promise.resolve("demo");
+    else if (forcedDemoMode === false) modePromise = Promise.resolve("api");
     else {
-      modePromise = api.get(ENDPOINTS.questions).then((res) =>
-        res.ok && (Array.isArray(res.data) || Array.isArray(res.data?.questions)) ? "api" : "demo");
+      modePromise = api.get(ENDPOINTS.questions).then((response) => {
+        // 5xx: the backend is there but having problems. Show its error instead of quietly
+        // switching to demo data, or students would submit into their own browser.
+        if (response.http >= 500) return "api";
+        return response.ok && (Array.isArray(response.data) || Array.isArray(response.data?.questions)) ? "api" : "demo";
+      });
     }
   }
   return modePromise;
 }
 
-const list = (data, key) => (Array.isArray(data) ? data : data?.[key] || []);
+const extractList = (data, listKey) => (Array.isArray(data) ? data : data?.[listKey] || []);
 
 // ---- questions (Group 4 finalized contract) ----------------------------------------------------
 
@@ -44,9 +48,9 @@ const list = (data, key) => (Array.isArray(data) ? data : data?.[key] || []);
  */
 export async function listQuestions({ include_archived = false } = {}) {
   if ((await dataMode()) === "demo") return demo.listQuestions({ include_archived });
-  const query = include_archived ? "?include_archived=true" : "";
-  const res = await api.get(ENDPOINTS.questions + query);
-  return { ...res, data: res.ok ? list(res.data, "questions") : null };
+  const queryString = include_archived ? "?include_archived=true" : "";
+  const response = await api.get(ENDPOINTS.questions + queryString);
+  return { ...response, data: response.ok ? extractList(response.data, "questions") : null };
 }
 
 /**
@@ -54,9 +58,9 @@ export async function listQuestions({ include_archived = false } = {}) {
  */
 export async function getQuestion(id, { include_hidden = false } = {}) {
   if ((await dataMode()) === "demo") return demo.getQuestion(id, { include_hidden });
-  const query = include_hidden ? "?include_hidden=true" : "";
-  const res = await api.get(ENDPOINTS.question(id) + query);
-  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
+  const queryString = include_hidden ? "?include_hidden=true" : "";
+  const response = await api.get(ENDPOINTS.question(id) + queryString);
+  return { ...response, data: response.ok ? (response.data?.question ?? response.data) : response.data };
 }
 
 /**
@@ -69,21 +73,21 @@ export async function saveQuestion(question) {
     description: String(question.description ?? "").trim(),
     language: question.language,
     max_mark: Number(question.max_mark),
-    test_cases: (question.test_cases || []).map((t, i) => ({
-      ...(t.id != null ? { id: t.id } : {}),
-      stdin: String(t.stdin ?? ""),
-      expected_stdout: String(t.expected_stdout ?? ""),
-      is_hidden: Boolean(t.is_hidden),
-      sort_order: i + 1,
+    test_cases: (question.test_cases || []).map((testCase, testCaseIndex) => ({
+      ...(testCase.id != null ? { id: testCase.id } : {}),
+      stdin: String(testCase.stdin ?? ""),
+      expected_stdout: String(testCase.expected_stdout ?? ""),
+      is_hidden: Boolean(testCase.is_hidden),
+      sort_order: testCaseIndex + 1,
     })),
   };
   if ((await dataMode()) === "demo") {
     return demo.saveQuestion({ ...payload, id: question.id ?? null, is_archived: Boolean(question.is_archived) });
   }
-  const res = question.id
+  const response = question.id
     ? await api.put(ENDPOINTS.question(question.id), payload)
     : await api.post(ENDPOINTS.questions, payload);
-  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
+  return { ...response, data: response.ok ? (response.data?.question ?? response.data) : response.data };
 }
 
 /**
@@ -91,8 +95,8 @@ export async function saveQuestion(question) {
  */
 export async function archiveQuestion(id) {
   if ((await dataMode()) === "demo") return demo.archiveQuestion(id);
-  const res = await api.post(ENDPOINTS.archiveQuestion(id));
-  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
+  const response = await api.post(ENDPOINTS.archiveQuestion(id));
+  return { ...response, data: response.ok ? (response.data?.question ?? response.data) : response.data };
 }
 
 /**
@@ -100,8 +104,8 @@ export async function archiveQuestion(id) {
  */
 export async function unarchiveQuestion(id) {
   if ((await dataMode()) === "demo") return demo.unarchiveQuestion(id);
-  const res = await api.post(ENDPOINTS.unarchiveQuestion(id));
-  return { ...res, data: res.ok ? (res.data?.question ?? res.data) : res.data };
+  const response = await api.post(ENDPOINTS.unarchiveQuestion(id));
+  return { ...response, data: response.ok ? (response.data?.question ?? response.data) : response.data };
 }
 
 /**
@@ -125,18 +129,18 @@ export const deleteExercise = deleteQuestion;
  * Body: { student_id, question_id, language, source_code }
  */
 export async function submitSolution({ exercise, student_id, student, language, source_code }, onProgress) {
-  const sid = student_id ?? student ?? "Student";
-  const qid = Number(exercise.id);
+  const studentId = student_id ?? student ?? "Student";
+  const questionId = Number(exercise.id);
   if ((await dataMode()) === "demo") {
-    return demo.submitSolution({ exercise, student_id: sid, language, source_code }, onProgress);
+    return demo.submitSolution({ exercise, student_id: studentId, language, source_code }, onProgress);
   }
-  const res = await api.post(ENDPOINTS.submissions, {
-    student_id: sid,
-    question_id: qid,
+  const response = await api.post(ENDPOINTS.submissions, {
+    student_id: studentId,
+    question_id: questionId,
     language,
     source_code,
   });
-  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
+  return { ...response, data: response.ok ? (response.data?.submission ?? response.data) : response.data };
 }
 
 /**
@@ -144,21 +148,21 @@ export async function submitSolution({ exercise, student_id, student, language, 
  * Optional query params: student_id, question_id, status, latest_only, include_results
  */
 export async function listSubmissions(filter = {}) {
-  const norm = { ...filter };
-  if (norm.student !== undefined && norm.student_id === undefined) {
-    norm.student_id = norm.student;
-    delete norm.student;
+  const normalizedFilter = { ...filter };
+  if (normalizedFilter.student !== undefined && normalizedFilter.student_id === undefined) {
+    normalizedFilter.student_id = normalizedFilter.student;
+    delete normalizedFilter.student;
   }
-  if (norm.exercise_id !== undefined && norm.question_id === undefined) {
-    norm.question_id = norm.exercise_id;
-    delete norm.exercise_id;
+  if (normalizedFilter.exercise_id !== undefined && normalizedFilter.question_id === undefined) {
+    normalizedFilter.question_id = normalizedFilter.exercise_id;
+    delete normalizedFilter.exercise_id;
   }
-  if ((await dataMode()) === "demo") return demo.listSubmissions(norm);
-  const query = new URLSearchParams(
-    Object.entries(norm).filter(([, v]) => v !== "" && v != null)
+  if ((await dataMode()) === "demo") return demo.listSubmissions(normalizedFilter);
+  const queryString = new URLSearchParams(
+    Object.entries(normalizedFilter).filter(([, filterValue]) => filterValue !== "" && filterValue != null)
   ).toString();
-  const res = await api.get(ENDPOINTS.submissions + (query ? "?" + query : ""));
-  return { ...res, data: res.ok ? list(res.data, "submissions") : null };
+  const response = await api.get(ENDPOINTS.submissions + (queryString ? "?" + queryString : ""));
+  return { ...response, data: response.ok ? extractList(response.data, "submissions") : null };
 }
 
 /**
@@ -166,8 +170,8 @@ export async function listSubmissions(filter = {}) {
  */
 export async function getSubmission(id, { role = "student" } = {}) {
   if ((await dataMode()) === "demo") return demo.getSubmission(id, { role });
-  const res = await api.get(ENDPOINTS.submission(id, role));
-  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
+  const response = await api.get(ENDPOINTS.submission(id, role));
+  return { ...response, data: response.ok ? (response.data?.submission ?? response.data) : response.data };
 }
 
 /**
@@ -175,8 +179,8 @@ export async function getSubmission(id, { role = "student" } = {}) {
  */
 export async function retestSubmission(id, onProgress) {
   if ((await dataMode()) === "demo") return demo.rerunSubmission(id, onProgress);
-  const res = await api.post(ENDPOINTS.retest(id));
-  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
+  const response = await api.post(ENDPOINTS.retest(id));
+  return { ...response, data: response.ok ? (response.data?.submission ?? response.data) : response.data };
 }
 
 export const rerunSubmission = retestSubmission;
@@ -187,14 +191,14 @@ export const rerunSubmission = retestSubmission;
  */
 export async function saveFeedback(id, { mark, grade, feedback }) {
   const rawMark = mark !== undefined ? mark : grade;
-  const numMark = rawMark === "" || rawMark == null ? null : Number(rawMark);
+  const numericMark = rawMark === "" || rawMark == null ? null : Number(rawMark);
   const payload = {
-    mark: Number.isFinite(numMark) ? numMark : null,
+    mark: Number.isFinite(numericMark) ? numericMark : null,
     feedback: feedback ?? "",
   };
   if ((await dataMode()) === "demo") return demo.saveFeedback(id, payload);
-  const res = await api.patch(ENDPOINTS.feedback(id), payload);
-  return { ...res, data: res.ok ? (res.data?.submission ?? res.data) : res.data };
+  const response = await api.patch(ENDPOINTS.feedback(id), payload);
+  return { ...response, data: response.ok ? (response.data?.submission ?? response.data) : response.data };
 }
 
 export { resetDemoData } from "./demo.js";

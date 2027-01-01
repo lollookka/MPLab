@@ -98,17 +98,17 @@ export const PARADIGMS = [
 ];
 
 export function languageById(id) {
-  return LANGUAGES.find((l) => l.id === id) || LANGUAGES[2];
+  return LANGUAGES.find((language) => language.id === id) || LANGUAGES[2];
 }
 
 /** File name shown in the editor tab / used for download. Java needs the public class name. */
-export function fileNameFor(lang, source) {
-  if (lang.id === "java") {
+export function fileNameFor(language, source) {
+  if (language.id === "java") {
     // Same rule as the server: the public type names the file, else the first declared class.
     const code = (source || "").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
-    const m = /\bpublic\s+(?:final\s+|abstract\s+)*(?:class|interface|enum|record)\s+(\w+)/.exec(code)
+    const declarationMatch = /\bpublic\s+(?:final\s+|abstract\s+)*(?:class|interface|enum|record)\s+(\w+)/.exec(code)
       || /\b(?:class|record|enum)\s+(\w+)/.exec(code);
-    return (m ? m[1] : "Main") + ".java";
+    return (declarationMatch ? declarationMatch[1] : "Main") + ".java";
   }
-  return "main." + lang.ext;
+  return "main." + language.ext;
 }

@@ -1,0 +1,72 @@
+[
+  {
+    "lang": "c",
+    "kind": "syntax",
+    "text": "main.c: In function 'main':\nmain.c:2:13: error: expected ';' before '}' token\n    2 |     return 0\n      |             ^\n      |             ;\n    3 | }\n      | ~            \n"
+  },
+  {
+    "lang": "c",
+    "kind": "runtime",
+    "text": ""
+  },
+  {
+    "lang": "cpp",
+    "kind": "syntax",
+    "text": "main.cpp: In function 'int main()':\nmain.cpp:2:13: error: expected ';' before '}' token\n    2 |     return 0\n      |             ^\n      |             ;\n    3 | }\n      | ~            \n"
+  },
+  {
+    "lang": "cpp",
+    "kind": "runtime",
+    "text": "terminate called after throwing an instance of 'std::runtime_error'\n  what():  boom\n"
+  },
+  {
+    "lang": "java",
+    "kind": "syntax",
+    "text": "Main.java:3: error: ';' expected\n        int x = 5\n                 ^\n1 error\n"
+  },
+  {
+    "lang": "java",
+    "kind": "runtime",
+    "text": "Exception in thread \"main\" java.lang.ArithmeticException: / by zero\n\tat Main.main(Main.java:4)\n"
+  },
+  {
+    "lang": "python",
+    "kind": "syntax",
+    "text": "  File \"/code/main.py\", line 1\n    print(\"missing bracket\"\n         ^\nSyntaxError: '(' was never closed\n"
+  },
+  {
+    "lang": "python",
+    "kind": "runtime",
+    "text": "Traceback (most recent call last):\n  File \"/code/main.py\", line 1, in <module>\n    print(10 / 0)\n          ~~~^~~\nZeroDivisionError: division by zero\n"
+  },
+  {
+    "lang": "javascript",
+    "kind": "syntax",
+    "text": "/code/main.js:1\nconsole.log(\"missing bracket\";\n            ^^^^^^^^^^^^^^^^^\n\nSyntaxError: missing ) after argument list\n    at wrapSafe (node:internal/modules/cjs/loader:1787:18)\n    at Module._compile (node:internal/modules/cjs/loader:1828:20)\n    at Object..js (node:internal/modules/cjs/loader:1985:10)\n    at Module.load (node:internal/modules/cjs/loader:1577:32)\n    at Module._load (node:internal/modules/cjs/loader:1379:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47\n\nNode.js v24.16.0\n"
+  },
+  {
+    "lang": "javascript",
+    "kind": "runtime",
+    "text": "/code/main.js:2\nconsole.log(nothing.length);\n                    ^\n\nTypeError: Cannot read properties of null (reading 'length')\n    at Object.<anonymous> (/code/main.js:2:21)\n    at Module._compile (node:internal/modules/cjs/loader:1854:14)\n    at Object..js (node:internal/modules/cjs/loader:1985:10)\n    at Module.load (node:internal/modules/cjs/loader:1577:32)\n    at Module._load (node:internal/modules/cjs/loader:1379:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47\n\nNode.js v24.16.0\n"
+  },
+  {
+    "lang": "ruby",
+    "kind": "syntax",
+    "text": "main.rb: --> main.rb\n\nunterminated string meets end of file\n\n> 1  puts \"missing quote\n\nmain.rb:1: syntax error found (SyntaxError)\n> 1 | puts \"missing quote\n    |                    ^ unterminated string meets end of file\n\n"
+  },
+  {
+    "lang": "ruby",
+    "kind": "runtime",
+    "text": "main.rb:1:in '<main>': boom (RuntimeError)\n"
+  },
+  {
+    "lang": "php",
+    "kind": "syntax",
+    "text": "PHP Parse error:  syntax error, unexpected token \"echo\", expecting \",\" or \";\" in /code/main.php on line 3\n\nParse error: syntax error, unexpected token \"echo\", expecting \",\" or \";\" in /code/main.php on line 3\n"
+  },
+  {
+    "lang": "php",
+    "kind": "runtime",
+    "text": "PHP Fatal error:  Uncaught Exception: boom in /code/main.php:2\nStack trace:\n#0 {main}\n  thrown in /code/main.php on line 2\n\nFatal error: Uncaught Exception: boom in /code/main.php:2\nStack trace:\n#0 {main}\n  thrown in /code/main.php on line 2\n"
+  }
+]

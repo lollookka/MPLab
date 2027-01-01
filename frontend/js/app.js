@@ -30,33 +30,40 @@ startRouter({
   fallback: "playground",
 });
 
+// The page address already uses the #, so "Skip to content" moves the focus itself
+// instead of changing the address (which would send the user back to the playground).
+document.querySelector(".skip-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  document.getElementById("view").focus();
+});
+
 const buildTag = document.getElementById("build-tag");
 if (buildTag && config.buildTag) buildTag.textContent = config.buildTag;
 
 // ---- theme toggle -------------------------------------------------------------------------------
 document.getElementById("theme-toggle").addEventListener("click", () => {
-  const root = document.documentElement;
-  const isDark = root.dataset.theme
-    ? root.dataset.theme === "dark"
+  const rootElement = document.documentElement;
+  const isDarkTheme = rootElement.dataset.theme
+    ? rootElement.dataset.theme === "dark"
     : matchMedia("(prefers-color-scheme: dark)").matches;
-  root.dataset.theme = isDark ? "light" : "dark";
-  store.set("theme", root.dataset.theme);
+  rootElement.dataset.theme = isDarkTheme ? "light" : "dark";
+  store.set("theme", rootElement.dataset.theme);
 });
 
 // ---- API status indicator -----------------------------------------------------------------------
-const statusEl = document.getElementById("api-status");
-async function pollHealth() {
-  const { up, info } = await health();
-  statusEl.classList.toggle("up", up);
-  statusEl.classList.toggle("down", !up);
-  const avail = Array.isArray(info) ? info.filter((l) => l.available).length : null;
-  statusEl.title = up
-    ? `API online (${config.apiBase})` + (avail !== null ? ` · ${avail}/${info.length} languages available` : "")
+const apiStatusElement = document.getElementById("api-status");
+async function updateApiStatus() {
+  const { up: isApiOnline, info: languageList } = await health();
+  apiStatusElement.classList.toggle("up", isApiOnline);
+  apiStatusElement.classList.toggle("down", !isApiOnline);
+  const availableLanguageCount = Array.isArray(languageList) ? languageList.filter((language) => language.available).length : null;
+  apiStatusElement.title = isApiOnline
+    ? `API online (${config.apiBase})` + (availableLanguageCount !== null ? ` · ${availableLanguageCount}/${languageList.length} languages available` : "")
     : `API offline - cannot reach ${config.apiBase}`;
-  statusEl.querySelector(".label").textContent = up ? "API online" : "API offline";
+  apiStatusElement.querySelector(".label").textContent = isApiOnline ? "API online" : "API offline";
 }
-pollHealth();
-setInterval(pollHealth, config.healthPollMs);
+updateApiStatus();
+setInterval(updateApiStatus, config.healthPollMs);
 
 if (!window.CodeMirror) {
   console.warn("CodeMirror did not load. Using the plain-text editor fallback.");

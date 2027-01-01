@@ -41,7 +41,8 @@ export default {
 | `js/api.js` | `api.get / post / put / del(path, data)` | Calling your group's endpoints. Always resolves with `{ ok, http, data, error }`, never throws |
 | `js/api.js` | `execute({ language, source_code, stdin })` | Running code (same as the playground) |
 | `js/code-panel.js` | `createCodePanel(host, options)` | Editor + Run + optional Submit button for exercise pages |
-| `js/ui.js` | `pageHeader`, `card`, `table`, `button`, `badge`, `statusBadge`, `field`, `input`, `select`, `textarea`, `toast`, `confirmDialog`, `loading`, `emptyState`, `errorBox`, `formatMs` | Building the page so it matches the rest of MPLab |
+| `js/ui.js` | `pageHeader`, `card`, `table`, `rowButton`, `keepFocus`, `button`, `badge`, `statusBadge`, `field`, `input`, `select`, `textarea`, `toast`, `confirmDialog`, `loading`, `emptyState`, `errorBox`, `formatMs` | Building the page so it matches the rest of MPLab |
+| `js/error-display.js` | `errorSummary(result, languageId)` | Showing a failed run the same way as the other pages |
 | `js/router.js` | `navigate(id, params)` | Going to another page, e.g. `navigate("exercises", { id: 3 })` |
 | `js/dom.js` | `h(tag, attrs, ...children)`, `store` | Creating elements; saving small settings in the browser |
 | `js/languages.js` | `LANGUAGES`, `languageById(id)` | The ten languages, with names and editor modes |

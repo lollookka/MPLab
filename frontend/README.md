@@ -54,18 +54,27 @@ To use a different backend, add `?api=` to the address, for example `http://127.
 | `js/samples.js` | Test programs for the API check page |
 | `js/editor.js` | The code editor (CodeMirror, or a plain textarea if it can't load) |
 | `js/languages.js` | The ten languages: editor mode, starter code, paradigm group |
-| `js/diagnostics.js` | Finds line numbers in compiler and runtime errors |
+| `js/diagnostics.js` | Finds line numbers in compiler and runtime errors; Group 8's `describeExecution()` |
+| `js/error-display.js` | The error box and line links used by every page that runs code (with Group 8) |
 | `js/dom.js` | `h()` helper for creating elements, and safe browser storage |
 | `js/views/` | The playground, API check and UI kit pages |
 | `pages/` | The Exercises, Lecturer and Compare pages, plus `_template/` for any new page |
 | `pages/shared/data.js` | Where those pages get their data: Groups 4-6's backend, or demo data until it exists |
 | `vendor/codemirror-5.65.16/` | Local copy of the CodeMirror editor (MIT licence), so no internet is needed |
 | `deploy/nginx-mplab.conf` | Example nginx setup for the faculty VM |
+| `tests/diagnostics.test.mjs` | Error lines against real compiler output: `node frontend/tests/diagnostics.test.mjs` |
+| `tests/frontend.test.mjs` | Tests that need no browser: `node --test frontend/tests/frontend.test.mjs` |
 | `tools/mock_controller.py` | Stand-in for Group 2's controller, for local testing only |
 
 ## Adding a page (Groups 4, 5, 6, 9)
 
 The Exercises, Lecturer and Compare pages are already built (frontend only). Groups 4-6 only need to provide the endpoints listed in `docs/week6/exercise-pages-frontend.md`; until then the pages run on demo data. For a brand-new page, see [pages/README.md](pages/README.md).
+
+## Keyboard use
+
+- **Editor:** Tab indents. Press Esc, then Tab, to move on to the next control.
+- **Output / Errors / Details:** arrow keys, Home and End switch between the tabs.
+- **Tables:** the first cell of each row is a button that opens the row.
 
 ## Rules for shared files
 

@@ -2,11 +2,11 @@
 // (frontend/pages/README.md explains how). nav: false = opens by URL but isn't in the menu.
 import { h } from "./dom.js";
 
-const views = new Map();
-let current = null;
-let navEl = null;
-let containerEl = null;
-let rerender = null;
+const registeredViews = new Map();
+let currentView = null;
+let navElement = null;
+let containerElement = null;
+let rerenderCurrentView = null;
 
 /**
  * @param {{ id: string, title: string, owner?: string, nav?: boolean,
@@ -14,76 +14,80 @@ let rerender = null;
  *   render may return a cleanup function, called when the user leaves the page.
  */
 export function registerView(view) {
-  views.set(view.id, { nav: true, ...view });
+  registeredViews.set(view.id, { nav: true, ...view });
   // Page added after startup (e.g. a module that loaded late), so redraw the menu.
-  if (navEl) {
-    renderNav(navEl);
-    if (current && current.id === view.id) rerender();
+  if (navElement) {
+    renderNav(navElement);
+    if (currentView && currentView.id === view.id) rerenderCurrentView();
   }
 }
 
 /** Go to a page from code, e.g. navigate("exercises", { id: 3 }) -> #/exercises?id=3 */
 export function navigate(id, params = {}) {
-  const query = new URLSearchParams(params).toString();
-  location.hash = "#/" + id + (query ? "?" + query : "");
+  const queryString = new URLSearchParams(params).toString();
+  location.hash = "#/" + id + (queryString ? "?" + queryString : "");
 }
 
 export function startRouter({ nav, container, fallback }) {
-  navEl = nav;
-  containerEl = container;
+  navElement = nav;
+  containerElement = container;
   renderNav(nav);
 
-  const go = () => {
-    const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
-    const id = views.has(path) ? path : fallback;
-    if (current && current.cleanup) {
-      try { current.cleanup(); } catch (err) { console.error(err); }
+  const showViewFromUrl = () => {
+    const focusWasInPage = Boolean(currentView) && containerElement.contains(document.activeElement);
+    const [requestedViewId, queryString = ""] = location.hash.replace(/^#\/?/, "").split("?");
+    const id = registeredViews.has(requestedViewId) ? requestedViewId : fallback;
+    if (currentView && currentView.cleanup) {
+      try { currentView.cleanup(); } catch (error) { console.error(error); }
     }
-    containerEl.innerHTML = "";
-    const view = views.get(id);
+    containerElement.innerHTML = "";
+    const view = registeredViews.get(id);
 
     let cleanup = null;
     try {
-      cleanup = view.render(containerEl, new URLSearchParams(query));
-    } catch (err) {
+      cleanup = view.render(containerElement, new URLSearchParams(queryString));
+    } catch (error) {
       // Don't let one broken page take the whole site down in the middle of a demo.
-      console.error(`[MPLab] The "${view.title}" page crashed:`, err);
-      containerEl.replaceChildren(h("div.error-box", { role: "alert" },
+      console.error(`[MPLab] The "${view.title}" page crashed:`, error);
+      containerElement.replaceChildren(h("div.error-box", { role: "alert" },
         `The ${view.title} page crashed${view.owner ? ` (owned by ${view.owner})` : ""}. ` +
         "Details are in the browser console."));
     }
-    current = { id, cleanup: typeof cleanup === "function" ? cleanup : null };
+    currentView = { id, cleanup: typeof cleanup === "function" ? cleanup : null };
     document.title = view.title + " - MPLab";
+    // The focused button was just removed with the old page. Without this, keyboard and
+    // screen reader users would be sent back to the top of the document.
+    if (focusWasInPage && !containerElement.contains(document.activeElement)) containerElement.focus();
 
-    for (const a of nav.querySelectorAll("a")) {
-      const active = a.dataset.view === id;
-      a.classList.toggle("active", active);
-      if (active) a.setAttribute("aria-current", "page");
-      else a.removeAttribute("aria-current");
+    for (const navLink of nav.querySelectorAll("a")) {
+      const isActive = navLink.dataset.view === id;
+      navLink.classList.toggle("active", isActive);
+      if (isActive) navLink.setAttribute("aria-current", "page");
+      else navLink.removeAttribute("aria-current");
     }
   };
 
-  rerender = go;
-  window.addEventListener("hashchange", go);
-  go();
+  rerenderCurrentView = showViewFromUrl;
+  window.addEventListener("hashchange", showViewFromUrl);
+  showViewFromUrl();
 }
 
 function renderNav(nav) {
   nav.innerHTML = "";
-  for (const v of views.values()) {
-    if (!v.nav) continue;
-    const a = document.createElement("a");
-    a.href = "#/" + v.id;
-    a.dataset.view = v.id;
-    a.textContent = v.title;
-    nav.appendChild(a);
+  for (const view of registeredViews.values()) {
+    if (!view.nav) continue;
+    const navLink = document.createElement("a");
+    navLink.href = "#/" + view.id;
+    navLink.dataset.view = view.id;
+    navLink.textContent = view.title;
+    nav.appendChild(navLink);
   }
   // Rebuilding the menu loses the active highlight, so put it back.
-  if (current) {
-    const active = nav.querySelector(`a[data-view="${current.id}"]`);
-    if (active) {
-      active.classList.add("active");
-      active.setAttribute("aria-current", "page");
+  if (currentView) {
+    const activeLink = nav.querySelector(`a[data-view="${currentView.id}"]`);
+    if (activeLink) {
+      activeLink.classList.add("active");
+      activeLink.setAttribute("aria-current", "page");
     }
   }
 }
