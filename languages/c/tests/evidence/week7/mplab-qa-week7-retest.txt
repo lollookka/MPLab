@@ -1,0 +1,30 @@
+[PASS] GET /api/languages - 10 languages in spec order; available=['c', 'cpp', 'java', 'python', 'javascript', 'go', 'ruby', 'php', 'haskell', 'prolog']
+[PASS] OPTIONS /api/execute (CORS preflight)
+[PASS] GET /api/examples/cpp (404 fallback)
+[PASS] POST /api/execute (unsupported_language)
+[PASS] php:success - 18 ms
+[PASS] php:stdin - 16 ms
+[PASS] php:compile_error - None ms
+[PASS] php:runtime_error - 8 ms
+[PASS] php:output_cap - 8 ms
+[PASS] php:timeout - 5000 ms
+[PASS] haskell:success - 414 ms
+[PASS] haskell:stdin - 364 ms
+[PASS] haskell:compile_error - None ms
+[PASS] haskell:runtime_error - 414 ms
+[PASS] haskell:output_cap - 414 ms
+[PASS] haskell:timeout - 5000 ms
+[PASS] prolog:success - 466 ms
+[PASS] prolog:stdin - 415 ms
+[PASS] prolog:compile_error - None ms
+[PASS] prolog:runtime_error - 415 ms
+[PASS] prolog:output_cap - 415 ms
+[PASS] prolog:timeout - 5000 ms
+[PASS] go:success - 336 ms
+[PASS] go:stdin - 363 ms
+[PASS] go:compile_error - None ms
+[PASS] go:runtime_error - 411 ms
+[PASS] go:output_cap - 367 ms
+[PASS] go:timeout - 5000 ms
+[PASS] concurrency (4 parallel) - across ['php', 'haskell', 'prolog', 'go']
+Summary: 29 passed, 0 skipped, 0 failed

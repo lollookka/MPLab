@@ -1,0 +1,12 @@
+[PASS] GET /api/languages - 10 languages in spec order; available=['c', 'cpp', 'java', 'python', 'javascript', 'go', 'ruby', 'php', 'haskell', 'prolog']
+[PASS] OPTIONS /api/execute (CORS preflight)
+[PASS] GET /api/examples/cpp (404 fallback)
+[PASS] POST /api/execute (unsupported_language)
+[PASS] go:success - 370 ms
+[PASS] go:stdin - 374 ms
+[PASS] go:compile_error - None ms
+[PASS] go:runtime_error - 360 ms
+[PASS] go:output_cap - 358 ms
+[PASS] go:timeout - 5000 ms
+[PASS] concurrency (4 parallel) - across ['go']
+Summary: 11 passed, 0 skipped, 0 failed
